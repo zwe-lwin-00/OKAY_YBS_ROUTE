@@ -28,9 +28,15 @@ test("every catalog direction is reachable via public stop links and the transfe
       return short_id;
     });
     const result = local.planTrips(index, ids[0], ids[ids.length - 1], 0, index.segments.length);
-    assert.ok(result?.plans.some((plan) => plan.legs.some((leg) =>
+    const ride = result?.plans.flatMap((plan) => plan.legs).find((leg) =>
       leg.type === "ride" && leg.slug === segment.slug && leg.direction === segment.direction
-    )), segment.id);
+    );
+    assert.ok(ride?.type === "ride", segment.id);
+    assert.equal(buildPlaceIds(ride.from_stop.stop_name_en, ride.from_stop.latitude, ride.from_stop.longitude).short_id, ids[0], segment.id);
+    assert.equal(buildPlaceIds(ride.to_stop.stop_name_en, ride.to_stop.latitude, ride.to_stop.longitude).short_id, ids.at(-1), segment.id);
+    const expected = segment.stops.filter(({ pos }) => pos + 1 >= ride.from_index && pos + 1 <= ride.to_index);
+    assert.deepEqual(ride.stops.map((stop) => stop.stop_name_en), expected.map(({ stop }) => stop.stop_name_en), segment.id);
+    assert.equal(ride.stops.length, ride.stop_count + 1, segment.id);
   }
   for (const [i, point] of coordinates.entries()) {
     const reachable = new Set(index.graph.edges[i].map((edge) => edge.node));
@@ -47,6 +53,31 @@ test("a short ride has the same nonzero duration in the planner and ETA", async 
   assert.ok(plan);
   assert.equal(plan.estimated_minutes, 1);
   assert.equal(plan.estimated_minutes, etaForPlan(plan).estimated_minutes);
+});
+
+test("each ride lists exactly its boarding, intermediate and alighting stops in travel order", async () => {
+  const routes = await loadTransitRoutes(true);
+  for (const [from, to, transfers, walk] of [
+    [kyiSu, warso, 0, 130],
+    [warsoReturn, kyiSuReturn, 0, 130],
+    ["maw taw yin@17.1082,96.0742", "than din zay@16.9634,96.0622", 1, 300],
+  ] as const) {
+    const result = await planTrips(from, to, { maxTransfers: transfers, walkTransferMeters: walk, limit: 12 });
+    assert.ok(result?.plans.length);
+    for (const plan of result.plans) {
+      for (const leg of plan.legs) {
+        if (leg.type !== "ride") continue;
+        const route = routes.find(({ summary }) => summary.slug === leg.slug);
+        assert.ok(route);
+        const expected = route.data.stops.slice(leg.from_index - 1, leg.to_index);
+        assert.equal(leg.stops.length, leg.stop_count + 1);
+        assert.deepEqual(leg.stops.map((stop) => stop.index), expected.map((stop) => stop.index));
+        assert.deepEqual(leg.stops.map((stop) => stop.stop_name_en), expected.map((stop) => stop.stop_name_en));
+        assert.equal(leg.stops[0].index, leg.from_stop.index);
+        assert.equal(leg.stops.at(-1)?.index, leg.to_stop.index);
+      }
+    }
+  }
 });
 
 test("ETA can reproduce the last less-walking option of a shared 12-trip search", async () => {

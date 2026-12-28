@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { RouteSummary } from "@/lib/types";
+import type { RouteSummary, StopPlace } from "@/lib/types";
 import { useLocale } from "@/lib/i18n";
 import { useState } from "react";
 import { NavIcon } from "./AppShell";
@@ -58,6 +58,13 @@ export function HomePage({
   featured: RouteSummary[];
 }) {
   const { t } = useLocale();
+  const [from, setFrom] = useState<StopPlace | null>(null);
+  const [to, setTo] = useState<StopPlace | null>(null);
+  const params = new URLSearchParams();
+  if (from) params.set("from", from.short_id ?? from.id);
+  if (to) params.set("to", to.short_id ?? to.id);
+  const gpsParams = new URLSearchParams({ gps: "1" });
+  if (to) gpsParams.set("to", to.short_id ?? to.id);
 
   return (
     <div>
@@ -88,9 +95,31 @@ export function HomePage({
           <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-emerald-100">
             <span className="h-2 w-2 rounded-full bg-accent" /> Yangon · {t("routes_count", { n: routes.length })}
           </p>
-          <h1 className="mt-3 font-display text-3xl font-bold tracking-tight text-white sm:text-5xl">{t("journey")}</h1>
-          <div className="mt-5"><SearchBar large /></div>
+          <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-white sm:text-4xl">{t("journey")}</h1>
+          <p className="mm mt-1 text-sm text-emerald-50">{t("journey_intro")}</p>
         </div>
+      </section>
+
+      <section className="surface relative z-10 mx-2 -mt-3 p-4 sm:mx-5 sm:p-5" aria-label={t("trip_planner")}>
+        <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+          <StopPicker label={t("origin")} placeholder={t("search_stops_ph")} value={from} onChange={setFrom} />
+          <button type="button" aria-label={t("swap")} onClick={() => { setFrom(to); setTo(from); }}
+            className="min-h-11 rounded-xl border border-line px-4 font-bold text-brand">
+            ↕ <span className="sm:sr-only">{t("swap")}</span>
+          </button>
+          <StopPicker label={t("destination")} placeholder={t("destination_stop")} value={to} onChange={setTo} />
+        </div>
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+          {from && to && from.id !== to.id ? (
+            <Link href={`/plan?${params.toString()}`} className="btn-primary flex min-h-12 flex-1 items-center justify-center px-5 text-center">
+              {t("find_trips")} →
+            </Link>
+          ) : (
+            <button type="button" disabled className="btn-primary min-h-12 flex-1 px-5 opacity-50">{t("find_trips")} →</button>
+          )}
+          <Link href={`/plan?${gpsParams.toString()}`} className="min-h-11 content-center text-center text-sm font-bold text-brand">{t("journey_location")} →</Link>
+        </div>
+        {from && to && from.id === to.id && <p role="status" className="mt-2 text-sm text-ink-soft">{t("journey_same_stop")}</p>}
       </section>
 
       <nav className="my-4 grid grid-cols-3 gap-2 sm:gap-4">
@@ -107,6 +136,11 @@ export function HomePage({
         <Shortcut kind="home_stop" />
         <Shortcut kind="work_stop" />
       </div>
+      <section className="surface mt-5 p-4">
+        <h2 className="mb-2 text-sm font-bold text-ink">{t("journey_bus_search")}</h2>
+        <SearchBar />
+        <Link href="/offline" className="mt-3 inline-block text-sm font-semibold text-brand">↓ {t("offline")}</Link>
+      </section>
       <section className="mt-7">
         <div className="mb-3 flex items-baseline justify-between gap-3 px-0.5">
           <h2 className="font-[family-name:var(--font-syne)] text-base font-bold tracking-tight text-ink">

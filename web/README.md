@@ -36,6 +36,8 @@ Open [http://localhost:3000](http://localhost:3000).
 - Dark mode and large text controls in the header. Display choices, optional Home/Work destination shortcuts and the last five submitted home searches stay on the device. Use Edit → Clear to remove a shortcut, or Clear beside recent searches.
 - The route detail screen switches the map and stop list together between all stops, outbound and inbound when a turnaround is available. Tap the stop count to collapse the list on the map.
 - Compare trip cards by duration, lines, changes and walking distance. Select a card to update the map and itinerary. For stop-to-stop trips, QR generates a scannable link on the device; GPS trips do not offer QR or share links.
+- Start a trip directly from the home screen by choosing both stops. Each selected ride shows the boarding stop, all intermediate stops in travel order, and the alighting stop. The same stop list is available offline; the map is optional and requires a connection.
+- Choosing current location on the home screen starts location lookup in the planner while retaining a selected destination. Coordinates are not added to the URL.
 - Loading skeletons + empty states
 - Install-to-home-screen prompt (PWA / iOS hint)
 

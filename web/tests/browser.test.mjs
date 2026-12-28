@@ -119,17 +119,183 @@ test("shared trip, QR, preference changes and a superseded selection", async (t)
   await page.goto(direct);
   await page.locator("button.snap-start").nth(1).click();
   await page.waitForURL(/134/);
+  await page.getByText("Edit trip", { exact: false }).click();
   await button(page, "Trip QR code").click();
   await page.locator("dialog svg").waitFor();
   await page.keyboard.press("Escape");
   await page.reload();
   await page.locator('article a[href="/routes/134"]').waitFor();
+  await page.getByText("Edit trip", { exact: false }).click();
+  await page.getByText("Trip options", { exact: true }).click();
   await button(page, "1").click();
   assert.equal(new URL(page.url()).searchParams.has("plan"), false);
   await page.goto(`${direct}&plan=missing`);
   await page.getByText(/shared trip is no longer/).waitFor();
   await page.goto("/plan?to=missing");
   await page.getByText(/stop is no longer/).waitFor();
+});
+
+test("home search shows bus alternatives and ordered stops for the selected ride", async (t) => {
+  const page = await open(t);
+  await page.goto("/");
+  await page.getByLabel("From", { exact: true }).fill("Kyi Su");
+  await page.locator(".stop-options button").first().click();
+  await page.getByLabel("To", { exact: true }).fill("Warso");
+  await page.locator(".stop-options button").first().click();
+  const result = page.waitForResponse("**/api/plan?*");
+  await page.getByRole("link", { name: /Find trips/ }).click();
+  const data = await (await result).json();
+  await page.getByText("Buses and journeys", { exact: false }).waitFor();
+  const selected = data.plans[0];
+  const rides = selected.legs.filter((leg) => leg.type === "ride");
+  assert.ok(rides.length);
+  assert.equal(await page.locator("article details").count(), rides.length);
+  for (let i = 0; i < rides.length; i++) {
+    const names = await page.locator("article details").nth(i).locator("ol > li > span.font-semibold").allTextContents();
+    assert.deepEqual(names, rides[i].stops.map((stop) => stop.stop_name_en));
+  }
+  await button(page, "မြန်").click();
+  const myanmarNames = await page.locator("article details").first().locator("ol > li > span.font-semibold").allTextContents();
+  assert.deepEqual(myanmarNames, rides[0].stops.map((stop) => stop.stop_name_mm || stop.stop_name_en));
+  await button(page, "EN").click();
+  if (data.plans.length > 3) {
+    await button(page, `Show all ${data.plans.length} journeys`).click();
+    assert.equal(await page.locator("button.snap-start").count(), data.plans.length);
+    await page.locator("button.snap-start").last().click();
+    assert.equal(await page.locator("button.snap-start").last().getAttribute("aria-pressed"), "true");
+    const lastRides = data.plans.at(-1).legs.filter((leg) => leg.type === "ride");
+    assert.equal(await page.locator("article details").count(), lastRides.length);
+    await button(page, "Show fewer journeys").click();
+    assert.equal(await page.locator('button.snap-start[aria-pressed="true"]').count(), 1);
+    assert.equal(await page.locator("article details").count(), lastRides.length);
+  }
+  for (const width of [320, 375, 768, 1024, 1366]) {
+    await page.setViewportSize({ width, height: 812 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+  }
+  await page.getByText("Show trip map", { exact: true }).click();
+  await page.locator(".leaflet-container").waitFor();
+});
+
+test("home GPS retains the selected destination and starts location lookup", async (t) => {
+  const page = await open(t);
+  await page.goto("/");
+  await page.getByLabel("To", { exact: true }).fill("Warso");
+  await page.locator(".stop-options button").first().click();
+  await page.getByRole("link", { name: /Start from current location/ }).click();
+  await button(page, "Refresh location").waitFor();
+  assert.equal(await page.getByLabel("To", { exact: true }).inputValue(), "Warso");
+  assert.doesNotMatch(page.url(), /16\.876|96\.28/);
+  await button(page, "Find trips").click();
+  await page.locator("article details ol li").first().waitFor();
+});
+
+test("home explains matching endpoints and permits selecting a different destination", async (t) => {
+  const page = await open(t);
+  await page.goto("/");
+  for (const label of ["From", "To"]) {
+    await page.getByLabel(label, { exact: true }).fill("Kyi Su");
+    await page.locator(".stop-options button").first().click();
+  }
+  await page.getByText("Choose two different stops.", { exact: true }).waitFor();
+  assert.ok(await button(page, "Find trips →").isDisabled());
+  await page.getByLabel("To", { exact: true }).fill("Warso");
+  await page.locator(".stop-options button").first().click();
+  await button(page, "Swap").click();
+  assert.equal(await page.getByLabel("From", { exact: true }).inputValue(), "Warso");
+  assert.equal(await page.getByLabel("To", { exact: true }).inputValue(), "Kyi Su");
+  await page.getByRole("link", { name: /Find trips/ }).waitFor();
+});
+
+test("denied home GPS keeps the chosen destination for manual planning", async (t) => {
+  const page = await open(t);
+  await page.addInitScript(() => {
+    navigator.geolocation.getCurrentPosition = (_, fail) => fail({ code: 1 });
+  });
+  await page.goto("/");
+  await page.getByLabel("To", { exact: true }).fill("Warso");
+  await page.locator(".stop-options button").first().click();
+  await page.getByRole("link", { name: /Start from current location/ }).click();
+  await page.getByRole("alert").getByText(/Location permission denied/).waitFor();
+  assert.equal(await page.getByLabel("To", { exact: true }).inputValue(), "Warso");
+  await page.getByLabel("From", { exact: true }).fill("Kyi Su");
+  await page.locator(".stop-options button").first().click();
+  await button(page, "Find trips").click();
+  await page.locator("article").waitFor();
+});
+
+test("a late home GPS callback cannot change the page after navigation", async (t) => {
+  const page = await open(t);
+  await page.addInitScript(() => {
+    navigator.geolocation.getCurrentPosition = (success) => { window.completeTestPosition = success; };
+  });
+  await page.goto("/plan?gps=1&to=p_qy94ij");
+  await button(page, "Getting your location…").waitFor();
+  await page.locator('.mobile-nav a[href="/stops"]').click();
+  await page.waitForURL("**/stops");
+  await page.evaluate(() => window.completeTestPosition({ coords: { latitude: 16.876, longitude: 96.28, accuracy: 10 } }));
+  await page.waitForLoadState("networkidle");
+  assert.equal(new URL(page.url()).pathname, "/stops");
+});
+
+test("trip map fits the selected route after it is revealed and changed", async (t) => {
+  const page = await open(t);
+  await page.goto(direct);
+  await page.locator("article").waitFor();
+  assert.equal(await page.locator(".leaflet-container").count(), 0);
+  await page.getByText("Show trip map", { exact: true }).click();
+  async function checkBounds() {
+    await page.waitForFunction(() => {
+      const map = document.querySelector(".leaflet-container");
+      const markers = [...document.querySelectorAll(".leaflet-marker-icon")];
+      if (!map || markers.length < 2) return false;
+      const rect = map.getBoundingClientRect();
+      const positions = markers.map((marker) => marker.getBoundingClientRect());
+      const first = positions[0], last = positions.at(-1);
+      const spread = Math.max(Math.abs(first.left - last.left) / rect.width, Math.abs(first.top - last.top) / rect.height);
+      return rect.width > 0 && rect.height > 0 && spread > 0.25 && markers.every((marker) => {
+        const p = marker.getBoundingClientRect();
+        const x = p.left + p.width / 2, y = p.top + p.height / 2;
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      });
+    });
+  }
+  await checkBounds();
+  await page.getByRole("heading", { name: "Trip planner", level: 1 }).waitFor();
+  await page.locator("button.snap-start").nth(1).click();
+  await page.locator('article a[href="/routes/134"]').waitFor();
+  await checkBounds();
+  await page.getByText("Edit trip", { exact: false }).click();
+  const updated = page.waitForResponse("**/api/plan?*");
+  await button(page, "Find trips").click();
+  await updated;
+  await page.locator("article").waitFor();
+  assert.equal(await page.locator(".leaflet-container").count(), 0);
+  await page.getByText("Show trip map", { exact: true }).click();
+  await checkBounds();
+});
+
+test("no-results guidance leaves options editable to find a transfer", async (t) => {
+  const page = await open(t);
+  await page.goto("/plan?from=maw%20taw%20yin%4017.1082%2C96.0742&to=than%20din%20zay%4016.9634%2C96.0622&xfer=0&walk=300");
+  await page.getByText("No trips found with these settings.").waitFor();
+  await page.getByText("Trip options", { exact: true }).click();
+  await button(page, "1").click();
+  await button(page, "Find trips").click();
+  await page.locator("article").waitFor();
+  assert.deepEqual(await page.locator('article a[href^="/routes/"]').allTextContents(), ["Line 41", "Line 143"]);
+});
+
+test("choosing a recent trip reopens the editor after results", async (t) => {
+  const page = await open(t);
+  await page.goto(direct);
+  await page.locator("article").waitFor();
+  await page.getByText("Edit trip", { exact: false }).click();
+  await button(page, "Find trips").click();
+  const recent = page.locator(".surface-quiet").filter({ hasText: "Recent trips" });
+  await recent.getByRole("button").first().click();
+  await page.getByLabel("From", { exact: true }).waitFor({ state: "visible" });
+  assert.equal(await page.getByLabel("To", { exact: true }).inputValue(), "Warso");
 });
 
 test("GPS requests keep location out of URLs, caches, sharing and saved trips", async (t) => {
@@ -153,6 +319,7 @@ test("GPS requests keep location out of URLs, caches, sharing and saved trips", 
   }
   assert.equal(await page.evaluate(() => localStorage.getItem("ybs-finder-recent-trips-v1")), null);
   assert.equal(await page.getByRole("button", { name: /Share trip|Trip QR/ }).count(), 0);
+  await page.getByText("Edit trip", { exact: false }).click();
   await button(page, "Choose a stop instead").click();
   await page.getByLabel("From", { exact: true }).waitFor();
 });
@@ -254,9 +421,26 @@ test("cold offline startup, transfer, nearby and private GPS planning without AP
   await context.setOffline(true);
   const requests = [];
   page.on("request", (req) => { if (req.url().includes("/api/")) requests.push(req.url()); });
+  await page.goto("/");
+  await page.getByLabel("From", { exact: true }).fill("Kyi Su");
+  await page.locator(".stop-options button").first().click();
+  await page.getByLabel("To", { exact: true }).fill("Warso");
+  await page.locator(".stop-options button").first().click();
+  await page.getByRole("link", { name: /Find trips/ }).click();
+  await page.locator("article details ol li").first().waitFor();
+  await page.goto("/");
+  await page.getByLabel("To", { exact: true }).fill("Warso");
+  await page.locator(".stop-options button").first().click();
+  await page.getByRole("link", { name: /Start from current location/ }).click();
+  await button(page, "Refresh location").waitFor();
+  assert.equal(await page.getByLabel("To", { exact: true }).inputValue(), "Warso");
+  await button(page, "Find trips").click();
+  await page.locator("article details ol li").first().waitFor();
   await page.goto("/plan?from=maw%20taw%20yin%4017.1082%2C96.0742&to=than%20din%20zay%4016.9634%2C96.0622&xfer=1&walk=300");
   await page.locator("article").waitFor();
   assert.deepEqual(await page.locator("article a").allTextContents(), ["Line 41", "Line 143"]);
+  assert.equal(await page.locator("article details").count(), 2);
+  for (const stops of await page.locator("article details ol").all()) assert.ok(await stops.locator("li").count() > 1);
   await page.goto("/plan?to=p_qy94ij&xfer=0");
   await button(page, "Use my current location").click();
   await button(page, "Refresh location").waitFor();

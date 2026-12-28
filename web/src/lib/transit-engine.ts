@@ -325,6 +325,12 @@ function rideLeg(segment: RouteSegment, fromIdx: number, toIdx: number): RideLeg
     from_index: from.pos + 1,
     to_index: to.pos + 1,
     stop_count: toIdx - fromIdx,
+    stops: slice.map(({ stop }) => ({
+      index: stop.index,
+      stop_name_en: stop.stop_name_en,
+      stop_name_mm: stop.stop_name_mm,
+      road: stop.road,
+    })),
     path: slice.map((s) => ({
       latitude: s.stop.latitude,
       longitude: s.stop.longitude,

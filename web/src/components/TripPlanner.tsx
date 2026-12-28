@@ -47,11 +47,15 @@ export function TripPlanner() {
   const [error, setError] = useState<string | null>(null);
   const [plans, setPlans] = useState<TripPlan[] | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
+  const [showAllPlans, setShowAllPlans] = useState(false);
+  const [formOpen, setFormOpen] = useState(true);
+  const [mapOpen, setMapOpen] = useState(false);
   const [recent, setRecent] = useState<RecentTrip[]>([]);
   const [shareNote, setShareNote] = useState<string | null>(null);
   const qrDialog = useRef<HTMLDialogElement>(null);
   const [qrUrl, setQrUrl] = useState("");
   const pending = useRef<AbortController | null>(null);
+  const startWithGps = useRef(searchParams.get("gps") === "1");
 
   useEffect(() => () => pending.current?.abort(), []);
 
@@ -69,6 +73,8 @@ export function TripPlanner() {
     setError(null);
     setPlans(null);
     setSelectedPlanId(null);
+    setShowAllPlans(false);
+    setMapOpen(false);
     setShareNote(null);
     if (window.location.search) window.history.replaceState(null, "", "/plan");
   }
@@ -108,6 +114,10 @@ export function TripPlanner() {
       sortedPlans.find((p) => p.id === selectedPlanId) ?? sortedPlans[0] ?? null
     );
   }, [sortedPlans, selectedPlanId]);
+  const visiblePlans = !sortedPlans || showAllPlans ? sortedPlans
+    : selectedPlan && sortedPlans.indexOf(selectedPlan) >= 3
+      ? [selectedPlan, ...sortedPlans.slice(0, 2)]
+      : sortedPlans.slice(0, 3);
 
   // Restore from URL deep link
   useEffect(() => {
@@ -158,6 +168,11 @@ export function TripPlanner() {
 
   useEffect(() => {
     if (booting) return;
+    if (startWithGps.current) {
+      startWithGps.current = false;
+      locate();
+      return;
+    }
     const fromId = searchParams.get("from");
     const toId = searchParams.get("to");
     if (from && to && fromId && toId) {
@@ -205,6 +220,7 @@ export function TripPlanner() {
     setLoading(true);
     setError(null);
     setPlans(null);
+    setMapOpen(false);
     try {
       const walk = clampWalkTransferMeters(walkMeters);
       let nextPlans: TripPlan[];
@@ -234,6 +250,7 @@ export function TripPlanner() {
       }
       if (signal.aborted || window.location.pathname !== "/plan") return;
       setPlans(nextPlans);
+      if (nextPlans.length) setFormOpen(false);
       const requested = !updateHistory && sort === sortMode ? selectedPlanId : null;
       const match = requested && nextPlans.find((p) => p.id === requested);
       if (requested && !match) setError(t("trip_unavailable"));
@@ -310,9 +327,16 @@ export function TripPlanner() {
   return (
     <div className={`grid min-w-0 items-start gap-4 ${sortedPlans?.length ? "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "mx-auto max-w-2xl"}`}>
       <div className="surface min-w-0 p-4 sm:p-5">
-        <h1 className="font-[family-name:var(--font-syne)] text-2xl font-bold text-ink">
-          {t("trip_planner")}
-        </h1>
+        <details open={formOpen} onToggle={(event) => setFormOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="font-[family-name:var(--font-syne)] text-xl font-bold text-ink">{t("trip_planner")}</h1>
+            <span className="text-sm font-bold text-brand">{t("journey_edit")} ↕</span>
+          </div>
+          {!formOpen && to && <span className="mt-1 block text-sm text-ink-soft">
+            {gps ? t("gps_use") : from?.name_en} → {to.name_en}
+          </span>}
+        </summary>
         <details
           className="mt-3 rounded-2xl border border-amber-200/80 bg-amber-50 px-3 py-2.5"
         >
@@ -323,6 +347,27 @@ export function TripPlanner() {
         </details>
 
         <fieldset className="mt-5 space-y-4" disabled={loading || booting || locating}>
+          {!gps && <StopPicker
+            label={t("origin")}
+            placeholder={t("search_stops_ph")}
+            value={from}
+            onChange={changeOrigin}
+          />}
+          {!gps && <div className="flex justify-center">
+            <button type="button" onClick={swap}
+              className="min-h-10 rounded-full border border-line bg-white px-4 text-sm font-semibold text-brand">
+              {t("swap")} ↕
+            </button>
+          </div>}
+          <StopPicker
+            label={t("destination")}
+            placeholder={t("destination_stop")}
+            value={to}
+            onChange={(place) => {
+              clearResult();
+              setTo(place);
+            }}
+          />
           <div className="rounded-2xl bg-brand/5 p-3">
             {gps && (
               <p className="mb-2 text-sm font-semibold text-brand">
@@ -343,32 +388,20 @@ export function TripPlanner() {
             </div>
             <p className="mt-2 text-xs leading-relaxed text-ink-soft">{t(offline ? "offline_gps" : "gps_hint")}</p>
           </div>
-          {!gps && <StopPicker
-            label={t("origin")}
-            placeholder={t("search_stops_ph")}
-            value={from}
-            onChange={changeOrigin}
-          />}
-          {!gps && <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={swap}
-              className="min-h-10 rounded-full border border-line bg-white px-4 text-sm font-semibold text-brand"
-            >
-              {t("swap")} ↕
-            </button>
-          </div>}
-          <StopPicker
-            label={t("destination")}
-            placeholder={t("destination_stop")}
-            value={to}
-            onChange={(place) => {
-              clearResult();
-              setTo(place);
-            }}
-          />
         </fieldset>
 
+        <button
+          type="button"
+          disabled={!canPlan || loading || booting || locating || Boolean(atDestination)}
+          onClick={() => void runPlan(true)}
+          className="mt-4 min-h-12 w-full rounded-2xl bg-accent text-sm font-bold text-accent-ink transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {loading || booting ? t("searching") : t("find_trips")}
+        </button>
+        {from && to && from.id === to.id && <p role="status" className="mt-2 text-sm text-ink-soft">{t("journey_same_stop")}</p>}
+
+        <details className="mt-4 rounded-2xl border border-line px-3 pb-3">
+          <summary className="min-h-11 content-center text-sm font-bold text-brand">{t("journey_options")}</summary>
         <div className="mt-4">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-soft">
             {t("transfers")} · {maxTransfers ? t("changes", { n: maxTransfers }) : t("direct")}
@@ -447,16 +480,9 @@ export function TripPlanner() {
             ))}
           </div>
         </div>
+        </details>
 
         <div className="mt-5 flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={!canPlan || loading || booting || locating || Boolean(atDestination)}
-            onClick={() => void runPlan(true)}
-            className="min-h-12 flex-1 rounded-2xl bg-accent text-sm font-bold text-accent-ink transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {loading || booting ? t("searching") : t("find_trips")}
-          </button>
           {!gps && <button
             type="button"
             disabled={!canPlan || locating || loading || booting}
@@ -487,7 +513,8 @@ export function TripPlanner() {
         {shareNote ? (
           <p className="mt-2 break-all text-xs text-brand">{shareNote}</p>
         ) : null}
-        {error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}
+        </details>
+        {error ? <p role="alert" className="mt-3 text-sm text-red-700">{error}</p> : null}
       </div>
 
       {recent.length ? (
@@ -505,6 +532,7 @@ export function TripPlanner() {
                   onClick={() => {
                     changeOrigin(item.from);
                     setTo(item.to);
+                    setFormOpen(true);
                   }}
                 >
                   <span className="font-semibold text-ink">
@@ -527,36 +555,33 @@ export function TripPlanner() {
         <div className="min-w-0 space-y-3" aria-live="polite">
           <p className="font-display text-lg font-bold">
             {sortedPlans.length
-              ? `${t("compare")} · ${sortedPlans.length}`
+              ? `${t("journey_results")} · ${sortedPlans.length}`
               : t(gps ? "gps_empty" : "empty_plans")}
           </p>
           {sortedPlans.length > 0 && (
-            <div className="flex snap-x gap-2 overflow-x-auto p-1 pb-3">
-              {sortedPlans.map((plan) => (
+            <div className="grid gap-2">
+              {visiblePlans?.map((plan) => (
                 <button key={plan.id} type="button" aria-pressed={selectedPlan?.id === plan.id}
                   onClick={() => selectTrip(plan)}
-                  className="w-48 shrink-0 snap-start rounded-2xl border border-line bg-bg-elevated p-3 text-left text-sm aria-pressed:border-brand aria-pressed:bg-brand-soft">
-                  <span className="block text-lg font-bold text-brand">{formatDuration(plan.estimated_minutes ?? 1)}</span>
-                  <span className="my-1 block font-bold">{tripLines(plan)}</span>
-                  <span className="text-xs text-ink-soft">
+                  className="snap-start w-full rounded-2xl border border-line bg-bg-elevated p-4 text-left text-sm shadow-[var(--shadow-sm)] aria-pressed:border-brand aria-pressed:bg-brand-soft">
+                  <span className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-lg font-bold text-brand">YBS {tripLines(plan)}</span>
+                    <span className="font-bold text-ink">{formatDuration(plan.estimated_minutes ?? 1)}</span>
+                  </span>
+                  <span className="mt-1 block text-xs text-ink-soft">
                     {plan.transfers ? t("changes", { n: plan.transfers }) : t("direct")} · {t("walking")} {formatDistance(plan.total_walk_meters)}
                   </span>
+                  <span className="mt-2 block text-xs font-bold text-brand">{t(selectedPlan?.id === plan.id ? "journey_selected" : "journey_choose")} →</span>
                 </button>
               ))}
+              {sortedPlans.length > 3 && (
+                <button type="button" onClick={() => setShowAllPlans(!showAllPlans)}
+                  aria-expanded={showAllPlans} className="min-h-11 rounded-xl border border-line font-bold text-brand">
+                  {showAllPlans ? t("journey_less") : t("journey_more", { n: sortedPlans.length })}
+                </button>
+              )}
             </div>
           )}
-
-          {selectedPlan && !offline ? (
-            <div className="overflow-hidden surface p-3 backdrop-blur">
-              <p className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-ink-soft">
-                {t("trip_map")}
-              </p>
-              <TripMap plan={selectedPlan} className="h-64 w-full sm:h-80" />
-              <p className="mt-2 px-1 text-[11px] text-ink-soft">
-                {t("map_key")}
-              </p>
-            </div>
-          ) : null}
 
           {plan && (
               <article
@@ -564,6 +589,7 @@ export function TripPlanner() {
                 className="surface p-4"
               >
                 <div>
+                  <h2 className="mb-3 text-lg font-bold">{t("journey_details")}</h2>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-brand px-2.5 py-1 text-xs font-bold text-white">
                       {plan.transfers === 0
@@ -633,6 +659,25 @@ export function TripPlanner() {
                             side: t(`lane_${leg.from_stop.lane ?? "unspecified"}`),
                           })}
                         </p>
+                        <details open className="mt-3 rounded-xl bg-bg-elevated p-3">
+                          <summary className="font-bold text-brand">{t("journey_stops")} · {t("stop_total", { n: leg.stops.length })}</summary>
+                          <ol className="mt-3 border-l-2 border-brand/30 pl-4">
+                            {leg.stops.map((stop, stopIndex) => (
+                              <li key={`${stop.index}-${stopIndex}`} className="relative pb-3 last:pb-0">
+                                <span aria-hidden className="absolute -left-[1.4rem] top-1.5 size-2.5 rounded-full bg-brand" />
+                                <span className="block font-semibold text-ink">
+                                  {locale === "mm" ? stop.stop_name_mm || stop.stop_name_en : stop.stop_name_en}
+                                </span>
+                                {locale === "mm" && stop.stop_name_mm && <span className="block text-xs text-ink-soft">{stop.stop_name_en}</span>}
+                                {(stopIndex === 0 || stopIndex === leg.stops.length - 1) && (
+                                  <span className="text-xs font-bold text-brand">
+                                    {t(stopIndex === 0 ? "journey_board" : "journey_alight")}
+                                  </span>
+                                )}
+                              </li>
+                            ))}
+                          </ol>
+                        </details>
                       </li>
                     ) : (
                       <li
@@ -680,6 +725,15 @@ export function TripPlanner() {
                   )}
                 </ol>
               </article>
+          )}
+          {selectedPlan && !offline && (
+            <details open={mapOpen} onToggle={(event) => setMapOpen(event.currentTarget.open)} className="surface overflow-hidden p-3">
+              <summary className="min-h-11 content-center px-1 text-sm font-bold text-brand">{t("journey_map")}</summary>
+              {mapOpen && <>
+                <TripMap plan={selectedPlan} className="h-64 w-full sm:h-80" />
+                <p className="mt-2 px-1 text-xs text-ink-soft">{t("map_key")}</p>
+              </>}
+            </details>
           )}
         </div>
       ) : null}

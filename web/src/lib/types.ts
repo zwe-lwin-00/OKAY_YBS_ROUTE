@@ -129,6 +129,8 @@ export type RideLeg = {
   from_index: number;
   to_index: number;
   stop_count: number;
+  /** Stops in travel order, including boarding and alighting. */
+  stops: Pick<Stop, "index" | "stop_name_en" | "stop_name_mm" | "road">[];
   /** Ordered coordinates along this ride for map drawing. */
   path?: LatLng[];
 };

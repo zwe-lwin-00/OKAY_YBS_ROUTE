@@ -135,7 +135,7 @@ export function AppShell({ children, offlinePage = false }: { children: React.Re
             })}
           </nav>
       </header>
-      {!offlinePage && (!connected || pathname === "/") && (
+      {!offlinePage && !connected && (
         <a href="/offline" className="mb-3 inline-flex min-h-10 items-center justify-center rounded-2xl bg-brand-soft px-3 text-sm font-bold text-brand">
           ↓ {t(connected ? "offline" : "offline_open")}
         </a>
