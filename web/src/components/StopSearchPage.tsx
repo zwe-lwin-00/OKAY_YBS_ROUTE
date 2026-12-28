@@ -8,59 +8,71 @@ import { EmptyState } from "./EmptyState";
 import { FavoriteStopButton } from "./FavoriteButton";
 import { RouteListSkeleton } from "./Skeleton";
 import { StopPicker } from "./StopPicker";
+import { RouteBadge } from "./RouteBadge";
+import { getRoutesServingStop } from "@/lib/transit-engine";
+import { resolveStop, useOfflineIndex } from "./OfflineContext";
 
 export function StopSearchPage({ initialStopId }: { initialStopId?: string }) {
+  return <StopSearch key={initialStopId} initialStopId={initialStopId} />;
+}
+
+function StopSearch({ initialStopId }: { initialStopId?: string }) {
+  const offline = useOfflineIndex();
   const { t } = useLocale();
-  const [stop, setStop] = useState<StopPlace | null>(null);
-  const [routes, setRoutes] = useState<ServingRoute[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [stop, setStop] = useState<StopPlace | null | undefined>(initialStopId ? undefined : null);
+  const [result, setResult] = useState<{ stop: StopPlace; routes: ServingRoute[] | null } | null>(null);
+  const [lookupError, setLookupError] = useState<"search_failed" | "stop_unavailable" | null>(null);
+  const routes = stop && result?.stop === stop ? result.routes : null;
+  const loading = stop === undefined || (stop && result?.stop !== stop);
+  const error = lookupError ? t(lookupError) : stop && !loading && !routes ? t("search_failed") : null;
 
   useEffect(() => {
-    if (!initialStopId) return;
+    if (!initialStopId || stop !== undefined) return;
     let cancelled = false;
-    void (async () => {
-      const res = await fetch(
-        `/api/stops/by-id?id=${encodeURIComponent(initialStopId)}`,
-      );
-      if (!res.ok || cancelled) return;
-      const data = (await res.json()) as { stop: StopPlace };
-      if (!cancelled) setStop(data.stop);
-    })();
+    resolveStop(initialStopId, offline).then((place) => {
+      if (cancelled) return;
+      setStop(place);
+      if (!place) setLookupError("stop_unavailable");
+    }).catch((err) => {
+      if (cancelled) return;
+      console.error("Stop lookup failed", err);
+      setStop(null);
+      setLookupError("search_failed");
+    });
     return () => {
       cancelled = true;
     };
-  }, [initialStopId]);
+  }, [initialStopId, offline, stop]);
 
   useEffect(() => {
-    if (!stop) {
-      setRoutes(null);
-      return;
-    }
+    if (!stop) return;
     let cancelled = false;
-    setLoading(true);
-    setError(null);
     void (async () => {
       try {
+        if (offline) {
+          const local = getRoutesServingStop(offline, stop.id);
+          if (!local) throw new Error("Stop not in offline index");
+          setResult({ stop, routes: local.routes });
+          return;
+        }
         const res = await fetch(
           `/api/stops/routes?id=${encodeURIComponent(stop.id)}`,
         );
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Failed");
-        if (!cancelled) setRoutes(data.routes ?? []);
+        if (!Array.isArray(data.routes)) throw new Error("Invalid route response");
+        if (!cancelled) setResult({ stop, routes: data.routes });
       } catch (err) {
         if (!cancelled) {
-          setRoutes([]);
-          setError(err instanceof Error ? err.message : "Failed");
+          console.error("Stop routes failed", err);
+          setResult({ stop, routes: null });
         }
-      } finally {
-        if (!cancelled) setLoading(false);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [stop]);
+  }, [stop, offline]);
 
   return (
     <div>
@@ -75,7 +87,10 @@ export function StopSearchPage({ initialStopId }: { initialStopId?: string }) {
         label={t("nav_stops")}
         placeholder={t("search_stops_ph")}
         value={stop}
-        onChange={setStop}
+        onChange={(place) => {
+          setLookupError(null);
+          setStop(place);
+        }}
       />
 
       {!stop ? (
@@ -135,13 +150,9 @@ export function StopSearchPage({ initialStopId }: { initialStopId?: string }) {
                   href={`/routes/${route.slug}`}
                   className="flex items-center gap-3 border-b border-line py-3.5 last:border-b-0"
                 >
-                  <span className="grid h-12 min-w-12 place-items-center rounded-2xl bg-brand px-2 text-sm font-bold text-white">
-                    {route.bus_line.length > 4
-                      ? route.bus_line.slice(0, 3)
-                      : route.bus_line}
-                  </span>
+                  <RouteBadge line={route.bus_line} />
                   <div className="min-w-0 flex-1">
-                    <p className="font-semibold text-ink">Line {route.bus_line}</p>
+                    <p className="font-semibold text-ink">{t("line")} {route.bus_line}</p>
                     <p className="mm truncate text-sm text-ink-soft">
                       {route.line_name}
                     </p>

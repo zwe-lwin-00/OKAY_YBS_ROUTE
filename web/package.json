@@ -6,11 +6,16 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint --max-warnings 0",
+    "test": "tsc src/lib/myanmar-tools.d.ts tests/routing.test.ts tests/search.test.ts tests/admin.test.ts --outDir .next/routing-tests --module commonjs --target es2022 --esModuleInterop --skipLibCheck --strict && node --test .next/routing-tests/tests/routing.test.js .next/routing-tests/tests/search.test.js .next/routing-tests/tests/admin.test.js",
+    "test:browser": "node --test tests/browser.test.mjs",
+    "verify": "npm run lint && npm run build && npm test && npm run test:browser"
   },
   "dependencies": {
     "leaflet": "^1.9.4",
+    "myanmar-tools": "1.1.3",
     "next": "16.4.6",
+    "qrcode.react": "^4.2.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-leaflet": "^5.0.0",
@@ -24,6 +29,7 @@
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "playwright-core": "1.66.1",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
   }

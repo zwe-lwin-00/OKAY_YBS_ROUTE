@@ -6,5 +6,5 @@ export async function GET(request: Request) {
   const denied = requireAdmin(request);
   if (denied) return denied;
   const routes = await getRouteSummaries();
-  return NextResponse.json({ routes });
+  return NextResponse.json({ routes }, { headers: { "Cache-Control": "private, no-store" } });
 }

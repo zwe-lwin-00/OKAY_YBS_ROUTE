@@ -22,12 +22,12 @@ export function RouteMapInner({ stops }: { stops: Stop[] }) {
   const positions = stops.map(
     (s) => [s.latitude, s.longitude] as [number, number],
   );
-  const mid = positions[Math.floor(positions.length / 2)] ?? positions[0];
 
   return (
     <MapContainer
-      center={mid}
-      zoom={12}
+      bounds={positions}
+      zoomAnimation={false}
+      boundsOptions={{ padding: [28, 36], maxZoom: 16 }}
       scrollWheelZoom={false}
       className="h-full w-full"
       style={{ minHeight: 280 }}

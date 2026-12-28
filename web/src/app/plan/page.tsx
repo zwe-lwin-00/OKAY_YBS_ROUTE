@@ -5,7 +5,7 @@ import { TripPlanner } from "@/components/TripPlanner";
 export const metadata = {
   title: "Trip planner",
   description:
-    "Plan Yangon YBS trips with direct, 1-transfer, or 2-transfer options, maps, and shareable links",
+    "Compare Yangon YBS trips with maps, direct rides, up to three transfers, and shareable stop-to-stop links.",
 };
 
 function PlanFallback() {

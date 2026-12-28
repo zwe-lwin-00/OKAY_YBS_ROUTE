@@ -10,11 +10,9 @@ type TripMapProps = {
 };
 
 export function TripMap({ plan, className = "" }: TripMapProps) {
-  const [MapView, setMapView] = useState<React.ComponentType<{
-    ridePaths: ReturnType<typeof collectTripPath>["ridePaths"];
-    transfers: ReturnType<typeof collectTripPath>["transfers"];
-    walks: ReturnType<typeof collectTripPath>["walks"];
-  }> | null>(null);
+  const [MapView, setMapView] = useState<React.ComponentType<
+    ReturnType<typeof collectTripPath>
+  > | null>(null);
 
   const geometry = useMemo(() => collectTripPath(plan.legs), [plan.legs]);
 
@@ -50,11 +48,7 @@ export function TripMap({ plan, className = "" }: TripMapProps) {
 
   return (
     <div className={`overflow-hidden rounded-2xl border border-line ${className}`}>
-      <MapView
-        ridePaths={geometry.ridePaths}
-        transfers={geometry.transfers}
-        walks={geometry.walks}
-      />
+      <MapView {...geometry} />
     </div>
   );
 }

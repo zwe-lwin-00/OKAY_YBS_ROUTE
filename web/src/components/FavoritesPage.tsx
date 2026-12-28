@@ -1,35 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import type { RouteSummary, StopPlace } from "@/lib/types";
-import {
-  loadFavoriteRoutes,
-  loadFavoriteStops,
-  toggleFavoriteRoute,
-  toggleFavoriteStop,
-} from "@/lib/favorites";
+import { useFavoriteRoutes, useFavoriteStops } from "@/lib/favorites";
 import { useLocale } from "@/lib/i18n";
 import { EmptyState } from "./EmptyState";
 import { RouteRow } from "./RouteRow";
 
 export function FavoritesPage() {
   const { t } = useLocale();
-  const [routes, setRoutes] = useState<RouteSummary[]>([]);
-  const [stops, setStops] = useState<StopPlace[]>([]);
-  const [ready, setReady] = useState(false);
-
-  useEffect(() => {
-    setRoutes(loadFavoriteRoutes());
-    setStops(loadFavoriteStops());
-    setReady(true);
-  }, []);
-
-  if (!ready) {
-    return (
-      <p className="text-sm text-ink-soft">{t("loading")}</p>
-    );
-  }
+  const { items: routes, toggle: toggleRoute, failed: routeError } = useFavoriteRoutes();
+  const { items: stops, toggle: toggleStop, failed: stopError } = useFavoriteStops();
 
   return (
     <div>
@@ -38,6 +18,7 @@ export function FavoritesPage() {
           {t("favorites")}
         </h1>
         <p className="mm mt-1 text-sm text-ink-soft">{t("favorites_sub")}</p>
+        {(routeError || stopError) && <p role="alert">{t("storage_error")}</p>}
       </div>
 
       <section className="mb-8">
@@ -52,7 +33,7 @@ export function FavoritesPage() {
                 <button
                   type="button"
                   className="absolute right-2 top-3 rounded-full bg-white/90 px-2 py-1 text-xs font-bold text-ink-soft"
-                  onClick={() => setRoutes(toggleFavoriteRoute(route))}
+                  onClick={() => toggleRoute(route)}
                 >
                   ★
                 </button>
@@ -95,7 +76,7 @@ export function FavoritesPage() {
                 <button
                   type="button"
                   className="rounded-full bg-white px-2 py-1 text-xs font-bold text-ink-soft"
-                  onClick={() => setStops(toggleFavoriteStop(stop))}
+                  onClick={() => toggleStop(stop)}
                 >
                   ★
                 </button>

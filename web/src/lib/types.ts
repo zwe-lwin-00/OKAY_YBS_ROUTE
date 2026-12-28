@@ -82,10 +82,13 @@ export type RouteSummary = CatalogRoute & {
   qrSupported: boolean;
 };
 
-export type NearbyStop = Stop & {
-  bus_line: string;
-  line_name: string;
-  slug: string;
+export type NearbyRoute = Pick<RouteSummary, "slug" | "bus_line" | "line_name">;
+
+export type NearbyStop = Stop & NearbyRoute & {
+  id: string;
+  short_id: string;
+  routes: NearbyRoute[];
+  route_count: number;
   distanceMeters: number;
 };
 
@@ -135,7 +138,7 @@ export type WalkLeg = {
   from_stop: Stop;
   to_stop: Stop;
   distance_meters: number;
-  reason?: "transfer" | "cross_to_lane";
+  reason?: "transfer" | "cross_to_lane" | "destination" | "access";
 };
 
 export type TripLeg = RideLeg | WalkLeg;
@@ -157,7 +160,10 @@ export type TripPlan = {
   eta_source?: "static_estimate" | "live";
 };
 
+export type SortMode = "balanced" | "fewer_walks" | "fewer_hops";
+
 export type PlanOptions = {
+  sort?: SortMode;
   maxTransfers?: 0 | 1 | 2 | 3;
   limit?: number;
   /** Max walk between transfer points (meters). Default 130. */

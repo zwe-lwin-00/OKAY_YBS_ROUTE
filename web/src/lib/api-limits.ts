@@ -1,4 +1,25 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
+import { clampWalkTransferMeters } from "./trip-estimate";
+import type { PlanOptions } from "./types";
+
+export const PLAN_LIMIT_MAX = 20;
+
+export const locationSchema = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+});
+
+export function planOptions(params: URLSearchParams, defaultLimit = 8): Required<PlanOptions> {
+  const transfers = Number(params.get("maxTransfers") ?? params.get("xfer") ?? 2);
+  const sort = params.get("sort");
+  return {
+    maxTransfers: transfers === 0 || transfers === 1 || transfers === 3 ? transfers : 2,
+    limit: clampInt(Number(params.get("limit") ?? defaultLimit), defaultLimit, 1, PLAN_LIMIT_MAX),
+    walkTransferMeters: clampWalkTransferMeters(Number(params.get("walk") ?? 130)),
+    sort: sort === "fewer_walks" || sort === "fewer_hops" ? sort : "balanced",
+  };
+}
 
 export const SEARCH_LIMIT_DEFAULT = 12;
 export const SEARCH_LIMIT_MAX = 40;

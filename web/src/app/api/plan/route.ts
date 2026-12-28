@@ -1,27 +1,42 @@
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/admin-auth";
-import { clampInt, rateLimit } from "@/lib/api-limits";
+import { locationSchema, PLAN_LIMIT_MAX, planOptions, rateLimit } from "@/lib/api-limits";
 import { planTrips, resetTransitIndex } from "@/lib/transit-index";
-import { clampWalkTransferMeters } from "@/lib/trip-estimate";
+import { BOARDING_RADIUS_METERS } from "@/lib/geo";
+import type { LatLng } from "@/lib/types";
 
-/** Hard cap — prevents planner CPU/memory DoS via huge limit=. */
-export const PLAN_LIMIT_MAX = 20;
-export const PLAN_LIMIT_DEFAULT = 8;
-
-function clampPlanLimit(raw: number): number {
-  return clampInt(raw, PLAN_LIMIT_DEFAULT, 1, PLAN_LIMIT_MAX);
+export function GET(request: Request) {
+  return handlePlan(request, false);
 }
 
-export async function GET(request: Request) {
+export function POST(request: Request) {
+  return handlePlan(request, true);
+}
+
+async function handlePlan(request: Request, gps: boolean) {
   const limited = rateLimit(request, { key: "plan", limit: 40 });
   if (limited) return limited;
 
   const { searchParams } = new URL(request.url);
-  const from = searchParams.get("from");
+  let from: string | LatLng | null = searchParams.get("from");
+  if (gps) {
+    if (from !== null) {
+      return NextResponse.json({ error: "Use either a stop or GPS, not both" }, { status: 400 });
+    }
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    }
+    const location = locationSchema.safeParse(body);
+    if (!location.success) {
+      return NextResponse.json({ error: "Valid latitude and longitude required" }, { status: 400 });
+    }
+    from = location.data;
+  }
   const to = searchParams.get("to");
-  const maxTransfers = Number(searchParams.get("maxTransfers") ?? 2);
-  const limit = clampPlanLimit(Number(searchParams.get("limit") ?? PLAN_LIMIT_DEFAULT));
-  const walk = Number(searchParams.get("walk") ?? 130);
+  const options = planOptions(searchParams);
 
   // Index rebuild is admin-only (was public refresh=1 → cache stampede).
   if (searchParams.get("refresh") === "1") {
@@ -32,34 +47,27 @@ export async function GET(request: Request) {
 
   if (!from || !to) {
     return NextResponse.json(
-      { error: "from and to place ids are required" },
+      { error: gps ? "Destination stop required" : "from and to place ids are required" },
       { status: 400 },
     );
   }
 
-  const transfers = ([0, 1, 2, 3].includes(maxTransfers)
-    ? maxTransfers
-    : 2) as 0 | 1 | 2 | 3;
-
   try {
-    const result = await planTrips(from, to, {
-      maxTransfers: transfers,
-      limit,
-      walkTransferMeters: clampWalkTransferMeters(walk),
-    });
+    const result = await planTrips(from, to, options);
     if (!result) {
       return NextResponse.json({ error: "Unknown from/to stop" }, { status: 404 });
     }
     return NextResponse.json({
       ...result,
       meta: {
-        maxTransfers: transfers,
-        walkTransferMeters: clampWalkTransferMeters(walk),
-        limit,
+        maxTransfers: options.maxTransfers,
+        walkTransferMeters: options.walkTransferMeters,
+        limit: options.limit,
         limitMax: PLAN_LIMIT_MAX,
         eta: "static_estimate",
+        ...(gps && { boardingRadiusMeters: BOARDING_RADIUS_METERS }),
       },
-    });
+    }, gps ? { headers: { "Cache-Control": "private, no-store" } } : undefined);
   } catch (error) {
     return NextResponse.json(
       { error: "Trip planning failed", detail: String(error) },

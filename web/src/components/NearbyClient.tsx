@@ -1,72 +1,78 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import type { NearbyStop, RouteSummary } from "@/lib/types";
-import { formatDistance } from "@/lib/geo";
+import type { NearbyStop } from "@/lib/types";
+import { travelMinutes, WALK_SPEED_KMH } from "@/lib/trip-estimate";
+import { BOARDING_RADIUS_METERS, formatDistance, requestLocation } from "@/lib/geo";
 import { useLocale } from "@/lib/i18n";
 import { EmptyState } from "./EmptyState";
 import { RouteListSkeleton } from "./Skeleton";
+import { nearbyStops } from "@/lib/transit-engine";
+import { useOfflineIndex } from "./OfflineContext";
 
-type NearbyClientProps = {
-  routes: RouteSummary[];
-};
-
-export function NearbyClient({ routes }: NearbyClientProps) {
+export function NearbyClient() {
+  const offline = useOfflineIndex();
   const { t } = useLocale();
   const [status, setStatus] = useState<"idle" | "locating" | "loading" | "ready" | "error">(
     "idle",
   );
   const [error, setError] = useState<string | null>(null);
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [results, setResults] = useState<NearbyStop[]>([]);
+  const pending = useRef<AbortController | null>(null);
 
-  const findNearby = useCallback(async (lat: number, lng: number) => {
+  useEffect(() => () => pending.current?.abort(), []);
+
+  const findNearby = useCallback(async (lat: number, lng: number, signal: AbortSignal) => {
     setStatus("loading");
     setError(null);
     try {
+      if (offline) {
+        setResults(nearbyStops(offline, lat, lng, BOARDING_RADIUS_METERS, 40));
+        setStatus("ready");
+        return;
+      }
       const res = await fetch(
-        `/api/nearby?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}&radius=1200&limit=40`,
+        `/api/nearby?radius=${BOARDING_RADIUS_METERS}&limit=40`,
+        { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ latitude: lat, longitude: lng }), cache: "no-store", signal },
       );
       if (!res.ok) throw new Error(`Search failed (${res.status})`);
       const data = (await res.json()) as { stops: NearbyStop[] };
-      setResults(data.stops ?? []);
+      if (!Array.isArray(data.stops)) throw new Error("Invalid nearby response");
+      setResults(data.stops);
       setStatus("ready");
     } catch (err) {
+      if (signal.aborted) return;
       setStatus("error");
       setError(err instanceof Error ? err.message : "Nearby search failed");
     }
-  }, []);
+  }, [offline]);
 
   const locate = useCallback(() => {
     if (!navigator.geolocation) {
       setStatus("error");
-      setError("Geolocation is not supported on this browser.");
+      setError(t("gps_unavailable"));
       return;
     }
     setStatus("locating");
     setError(null);
-    navigator.geolocation.getCurrentPosition(
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    requestLocation(
       (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
-        setCoords({ lat, lng });
-        void findNearby(lat, lng);
+        void findNearby(lat, lng, controller.signal);
       },
       (err) => {
         setStatus("error");
-        setError(err.message || "Could not get your location.");
+        setError(t(err.code === 1 ? "gps_denied" : err.code === 3 ? "gps_timeout" : "gps_unavailable"));
       },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 },
+      controller.signal,
     );
-  }, [findNearby]);
-
-  const subtitle = useMemo(() => {
-    if (status === "locating") return "Getting your location…";
-    if (status === "loading") return `Scanning all ${routes.length} routes…`;
-    if (coords) return `Near ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`;
-    return "Uses your phone GPS — location stays in the browser request only.";
-  }, [status, coords, routes.length]);
+  }, [findNearby, t]);
 
   return (
     <div>
@@ -75,10 +81,13 @@ export function NearbyClient({ routes }: NearbyClientProps) {
           {t("nearby_stops")}
         </h1>
         <p className="mm mt-2 text-sm text-ink-soft">{t("stop_search_sub")}</p>
-        <p className="mt-2 text-xs text-ink-soft">{subtitle}</p>
+        <p className="mt-2 text-xs text-ink-soft" role="status">
+          {status === "locating" ? t("nearby_locating") : status === "loading" ? t("searching") : t("nearby_hint")}
+        </p>
         <button
           type="button"
           onClick={locate}
+          disabled={status === "locating" || status === "loading"}
           className="mt-4 min-h-12 w-full rounded-2xl bg-brand px-4 text-sm font-semibold text-white transition hover:bg-brand-deep active:scale-[0.99] sm:w-auto sm:px-6"
         >
           {status === "locating" || status === "loading"
@@ -98,22 +107,35 @@ export function NearbyClient({ routes }: NearbyClientProps) {
         results.length ? (
           <div className="mt-5 overflow-hidden surface-quiet px-3 backdrop-blur">
             {results.map((stop) => (
-              <Link
-                key={`${stop.slug}-${stop.index}-${stop.distanceMeters}`}
-                href={`/routes/${stop.slug}`}
+              <article
+                key={stop.id}
                 className="flex items-start gap-3 border-b border-line py-3.5 last:border-b-0"
               >
                 <span className="mt-0.5 rounded-full bg-accent/30 px-2.5 py-1 text-xs font-bold text-accent-ink">
                   {formatDistance(stop.distanceMeters)}
                 </span>
                 <div className="min-w-0">
-                  <p className="font-semibold text-ink">{stop.stop_name_en}</p>
-                  <p className="mm text-sm text-ink-soft">{stop.stop_name_mm}</p>
-                  <p className="mt-1 text-xs text-ink-soft">
-                    Line {stop.bus_line} · {stop.line_name}
-                  </p>
+                  <Link href={`/stops?id=${stop.short_id}`} className="block font-semibold text-brand hover:underline">
+                    {stop.stop_name_en} · {stop.stop_name_mm} →
+                  </Link>
+                  <p className="mt-1 text-xs text-ink-soft">{stop.road}</p>
+                  {Math.round(stop.distanceMeters) > 0 && (
+                    <p className="mt-1 text-xs text-ink-soft">
+                      {t("nearby_walk", { n: Math.ceil(travelMinutes(stop.distanceMeters, WALK_SPEED_KMH)) })}
+                    </p>
+                  )}
+                  <p className="mt-2 text-xs font-semibold">{t("routes_count", { n: stop.route_count })}</p>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {stop.routes.map((route) => (
+                      <Link key={route.slug} href={`/routes/${route.slug}`} prefetch={false}
+                        title={route.line_name}
+                        className="rounded-xl bg-brand/10 px-2.5 py-2 text-xs font-bold text-brand hover:bg-brand/20">
+                        {route.bus_line}
+                      </Link>
+                    ))}
+                  </div>
                 </div>
-              </Link>
+              </article>
             ))}
           </div>
         ) : (

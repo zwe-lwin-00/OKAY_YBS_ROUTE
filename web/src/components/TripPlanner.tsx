@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import type { RecentTrip, StopPlace, TripPlan } from "@/lib/types";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
+import type { LatLng, RecentTrip, StopPlace, TripPlan } from "@/lib/types";
 import { formatClock } from "@/lib/eta";
-import { formatDistance } from "@/lib/geo";
+import { AT_DESTINATION_METERS, formatDistance, haversineMeters, requestLocation } from "@/lib/geo";
 import { loadRecentTrips, saveRecentTrip } from "@/lib/recent-trips";
 import {
   clampWalkTransferMeters,
@@ -17,6 +18,8 @@ import {
 import { useLocale } from "@/lib/i18n";
 import { StopPicker } from "./StopPicker";
 import { TripMap } from "./TripMap";
+import { planTrips } from "@/lib/transit-engine";
+import { resolveStop, useOfflineIndex } from "./OfflineContext";
 
 type Xfer = 0 | 1 | 2 | 3;
 
@@ -24,11 +27,17 @@ function shareId(place: StopPlace): string {
   return place.short_id || place.id;
 }
 
+function tripLines(plan: TripPlan) {
+  return plan.legs.filter((leg) => leg.type === "ride").map((leg) => leg.bus_line).join(" → ");
+}
+
 export function TripPlanner() {
-  const { t } = useLocale();
-  const router = useRouter();
+  const offline = useOfflineIndex();
+  const { t, locale } = useLocale();
   const searchParams = useSearchParams();
   const [from, setFrom] = useState<StopPlace | null>(null);
+  const [gps, setGps] = useState<(LatLng & { accuracy: number }) | null>(null);
+  const [locating, setLocating] = useState(false);
   const [to, setTo] = useState<StopPlace | null>(null);
   const [maxTransfers, setMaxTransfers] = useState<Xfer>(2);
   const [walkMeters, setWalkMeters] = useState(130);
@@ -40,8 +49,53 @@ export function TripPlanner() {
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [recent, setRecent] = useState<RecentTrip[]>([]);
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const qrDialog = useRef<HTMLDialogElement>(null);
+  const [qrUrl, setQrUrl] = useState("");
+  const pending = useRef<AbortController | null>(null);
 
-  const canPlan = Boolean(from && to && from.id !== to.id);
+  useEffect(() => () => pending.current?.abort(), []);
+
+  function beginRequest() {
+    pending.current?.abort();
+    pending.current = new AbortController();
+    return pending.current.signal;
+  }
+
+  const canPlan = Boolean(to && (gps || (from && from.id !== to.id)));
+  const atDestination = gps && to &&
+    haversineMeters(gps.latitude, gps.longitude, to.latitude, to.longitude) <= AT_DESTINATION_METERS;
+
+  function clearResult() {
+    setError(null);
+    setPlans(null);
+    setSelectedPlanId(null);
+    setShareNote(null);
+    if (window.location.search) window.history.replaceState(null, "", "/plan");
+  }
+
+  function changeOrigin(place: StopPlace | null) {
+    clearResult();
+    setGps(null);
+    setFrom(place);
+  }
+
+  function locate() {
+    if (!navigator.geolocation) {
+      setError(t("gps_unavailable"));
+      return;
+    }
+    setLocating(true);
+    setError(null);
+    const signal = beginRequest();
+    requestLocation(({ coords }) => {
+      changeOrigin(null);
+      setGps({ latitude: coords.latitude, longitude: coords.longitude, accuracy: coords.accuracy });
+      setLocating(false);
+    }, (err) => {
+      setLocating(false);
+      setError(t(err.code === 1 ? "gps_denied" : err.code === 3 ? "gps_timeout" : "gps_unavailable"));
+    }, signal);
+  }
 
   const sortedPlans = useMemo(
     () => (plans ? sortPlans(plans, sortMode) : null),
@@ -54,10 +108,6 @@ export function TripPlanner() {
       sortedPlans.find((p) => p.id === selectedPlanId) ?? sortedPlans[0] ?? null
     );
   }, [sortedPlans, selectedPlanId]);
-
-  useEffect(() => {
-    setRecent(loadRecentTrips());
-  }, []);
 
   // Restore from URL deep link
   useEffect(() => {
@@ -78,26 +128,24 @@ export function TripPlanner() {
       if (plan) setSelectedPlanId(plan);
 
       try {
-        if (fromId) {
-          const res = await fetch(
-            `/api/stops/by-id?id=${encodeURIComponent(fromId)}`,
-          );
-          if (res.ok) {
-            const data = (await res.json()) as { stop: StopPlace };
-            if (!cancelled) setFrom(data.stop);
-          }
-        }
-        if (toId) {
-          const res = await fetch(
-            `/api/stops/by-id?id=${encodeURIComponent(toId)}`,
-          );
-          if (res.ok) {
-            const data = (await res.json()) as { stop: StopPlace };
-            if (!cancelled) setTo(data.stop);
-          }
+        const [start, end] = await Promise.all([
+          fromId ? resolveStop(fromId, offline) : null,
+          toId ? resolveStop(toId, offline) : null,
+        ]);
+        if (cancelled) return;
+        setFrom(start);
+        setTo(end);
+        if ((fromId && !start) || (toId && !end)) setError(t("stop_unavailable"));
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Trip stop lookup failed", err);
+          setError(t("search_failed"));
         }
       } finally {
-        if (!cancelled) setBooting(false);
+        if (!cancelled) {
+          setRecent(loadRecentTrips());
+          setBooting(false);
+        }
       }
     }
 
@@ -114,10 +162,8 @@ export function TripPlanner() {
     const toId = searchParams.get("to");
     if (from && to && fromId && toId) {
       const matches =
-        from.id === fromId ||
-        from.short_id === fromId ||
-        to.id === toId ||
-        to.short_id === toId;
+        (from.id === fromId || from.short_id === fromId) &&
+        (to.id === toId || to.short_id === toId);
       if (matches) void runPlan(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -149,46 +195,72 @@ export function TripPlanner() {
     walk: number,
     planId?: string | null,
   ) {
-    router.replace(
-      buildShareUrl(nextFrom, nextTo, xfer, sort, walk, planId),
-      { scroll: false },
-    );
+    const path = buildShareUrl(nextFrom, nextTo, xfer, sort, walk, planId);
+    window.history.replaceState(null, "", path);
   }
 
-  async function runPlan(updateHistory = true) {
-    if (!from || !to) return;
+  async function runPlan(updateHistory = true, sort = sortMode) {
+    if ((!from && !gps) || !to) return;
+    const signal = beginRequest();
     setLoading(true);
     setError(null);
     setPlans(null);
     try {
       const walk = clampWalkTransferMeters(walkMeters);
-      const res = await fetch(
-        `/api/plan?from=${encodeURIComponent(from.id)}&to=${encodeURIComponent(to.id)}&maxTransfers=${maxTransfers}&walk=${walk}&limit=12`,
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Planning failed");
-      const nextPlans = (data.plans ?? []) as TripPlan[];
+      let nextPlans: TripPlan[];
+      if (offline) {
+        const origin = gps ?? from?.id;
+        if (!origin) throw new Error(t("search_failed"));
+        const result = planTrips(offline, origin, to.id, {
+          maxTransfers, walkTransferMeters: walk, sort, limit: 12,
+        });
+        if (!result) throw new Error(t("search_failed"));
+        nextPlans = result.plans;
+      } else {
+        const params = new URLSearchParams({
+          to: to.id, maxTransfers: String(maxTransfers), walk: String(walk), sort, limit: "12",
+        });
+        if (from) params.set("from", from.id);
+        const res = await fetch(`/api/plan?${params}`, gps ? {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ latitude: gps.latitude, longitude: gps.longitude }),
+          cache: "no-store", signal,
+        } : { signal });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Planning failed");
+        if (!Array.isArray(data.plans)) throw new Error(t("search_failed"));
+        nextPlans = data.plans;
+      }
+      if (signal.aborted || window.location.pathname !== "/plan") return;
       setPlans(nextPlans);
-      const preferred =
-        (selectedPlanId &&
-          nextPlans.find((p) => p.id === selectedPlanId)?.id) ||
-        nextPlans[0]?.id ||
-        null;
+      const requested = !updateHistory && sort === sortMode ? selectedPlanId : null;
+      const match = requested && nextPlans.find((p) => p.id === requested);
+      if (requested && !match) setError(t("trip_unavailable"));
+      const preferred = (match || nextPlans[0])?.id ?? null;
       setSelectedPlanId(preferred);
-      syncUrl(from, to, maxTransfers, sortMode, walk, preferred);
-      if (updateHistory) setRecent(saveRecentTrip(from, to));
+      if (from) {
+        syncUrl(from, to, maxTransfers, sort, walk, preferred);
+        if (updateHistory) {
+          try {
+            setRecent(saveRecentTrip(from, to));
+          } catch (err) {
+            if (!(err instanceof DOMException)) throw err;
+            setError(t("storage_error"));
+          }
+        }
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Planning failed");
+      if (!signal.aborted) setError(err instanceof Error ? err.message : "Planning failed");
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }
 
   function swap() {
+    clearResult();
     setFrom(to);
     setTo(from);
-    setPlans(null);
-    setSelectedPlanId(null);
   }
 
   async function shareTrip() {
@@ -200,10 +272,10 @@ export function TripPlanner() {
       maxTransfers,
       sortMode,
       walk,
-      selectedPlanId,
+      selectedPlan?.id,
     );
     const url = `${window.location.origin}${path}`;
-    syncUrl(from, to, maxTransfers, sortMode, walk, selectedPlanId);
+    syncUrl(from, to, maxTransfers, sortMode, walk, selectedPlan?.id);
     const text = `YBS trip: ${from.name_en} → ${to.name_en}`;
     try {
       if (navigator.share) {
@@ -224,77 +296,101 @@ export function TripPlanner() {
     window.setTimeout(() => setShareNote(null), 2500);
   }
 
-  const transferLabel = useMemo(
-    () =>
-      ({
-        0: "Direct only",
-        1: "Up to 1 transfer",
-        2: "Up to 2 transfers",
-        3: "Up to 3 transfers",
-      })[maxTransfers],
-    [maxTransfers],
-  );
+  function selectTrip(plan: TripPlan) {
+    setError(null);
+    setSelectedPlanId(plan.id);
+    if (from && to) syncUrl(from, to, maxTransfers, sortMode, walkMeters, plan.id);
+  }
+
+  const plan = selectedPlan;
+  const arrive = plan?.estimated_arrive_at
+    ? formatClock(new Date(plan.estimated_arrive_at))
+    : null;
 
   return (
-    <div>
-      <div className="surface p-5">
+    <div className={`grid min-w-0 items-start gap-4 ${sortedPlans?.length ? "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "mx-auto max-w-2xl"}`}>
+      <div className="surface min-w-0 p-4 sm:p-5">
         <h1 className="font-[family-name:var(--font-syne)] text-2xl font-bold text-ink">
-          Trip planner
+          {t("trip_planner")}
         </h1>
-        <p className="mm mt-2 text-sm text-ink-soft">
-          A → B · ၃ ခါလဲအထိ · လမ်းလျှောက်အကွာအဝေး ချိန်နိုင် · share link
-        </p>
-        <div
+        <details
           className="mt-3 rounded-2xl border border-amber-200/80 bg-amber-50 px-3 py-2.5"
-          role="note"
         >
-          <p className="text-xs font-bold uppercase tracking-wide text-amber-900/80">
+          <summary className="text-xs font-bold uppercase tracking-wide text-amber-900/80">
             {t("plan_eta_title")}
-          </p>
+          </summary>
           <p className="mt-1 text-sm text-amber-950/90">{t("plan_eta_body")}</p>
-        </div>
+        </details>
 
-        <div className="mt-5 space-y-4">
-          <StopPicker
-            label="From"
-            placeholder="Origin stop (e.g. Sule, ကျီစု)"
+        <fieldset className="mt-5 space-y-4" disabled={loading || booting || locating}>
+          <div className="rounded-2xl bg-brand/5 p-3">
+            {gps && (
+              <p className="mb-2 text-sm font-semibold text-brand">
+                {t("gps_origin", { accuracy: formatDistance(gps.accuracy) })}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={locate}
+                className="min-h-11 rounded-xl bg-brand px-4 text-sm font-semibold text-white">
+                {locating ? t("nearby_locating") : gps ? t("gps_refresh") : t("gps_use")}
+              </button>
+              {gps && (
+                <button type="button" onClick={() => changeOrigin(null)}
+                  className="min-h-11 rounded-xl border border-line bg-white px-4 text-sm font-semibold text-brand">
+                  {t("gps_manual")}
+                </button>
+              )}
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-ink-soft">{t(offline ? "offline_gps" : "gps_hint")}</p>
+          </div>
+          {!gps && <StopPicker
+            label={t("origin")}
+            placeholder={t("search_stops_ph")}
             value={from}
-            onChange={setFrom}
-          />
-          <div className="flex justify-center">
+            onChange={changeOrigin}
+          />}
+          {!gps && <div className="flex justify-center">
             <button
               type="button"
               onClick={swap}
               className="min-h-10 rounded-full border border-line bg-white px-4 text-sm font-semibold text-brand"
             >
-              Swap ↕
+              {t("swap")} ↕
             </button>
-          </div>
+          </div>}
           <StopPicker
-            label="To"
-            placeholder="Destination stop"
+            label={t("destination")}
+            placeholder={t("destination_stop")}
             value={to}
-            onChange={setTo}
+            onChange={(place) => {
+              clearResult();
+              setTo(place);
+            }}
           />
-        </div>
+        </fieldset>
 
         <div className="mt-4">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-soft">
-            Transfers · {transferLabel}
+            {t("transfers")} · {maxTransfers ? t("changes", { n: maxTransfers }) : t("direct")}
           </p>
           <div className="grid grid-cols-4 gap-2">
             {([0, 1, 2, 3] as const).map((n) => (
               <button
                 key={n}
                 type="button"
-                onClick={() => setMaxTransfers(n)}
+                aria-pressed={maxTransfers === n}
+                disabled={booting || loading || locating}
+                onClick={() => {
+                  if (n !== maxTransfers) clearResult();
+                  setMaxTransfers(n);
+                }}
                 className={`min-h-11 rounded-2xl text-sm font-semibold transition ${
                   maxTransfers === n
                     ? "bg-brand text-white"
                     : "border border-line bg-bg-elevated text-ink-soft"
                 }`}
               >
-                {n === 0 ? "Direct" : `${n} xfer`}
+                {n === 0 ? t("direct") : n}
               </button>
             ))}
           </div>
@@ -303,7 +399,7 @@ export function TripPlanner() {
         <div className="mt-4">
           <div className="mb-2 flex items-center justify-between gap-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">
-              Max walk between transfers
+              {t("transfer_walk")}
             </p>
             <span className="text-xs font-semibold text-brand">
               {clampWalkTransferMeters(walkMeters)} m
@@ -311,64 +407,83 @@ export function TripPlanner() {
           </div>
           <input
             type="range"
+            aria-label={t("transfer_walk")}
             min={60}
             max={300}
             step={10}
             value={walkMeters}
-            onChange={(e) => setWalkMeters(Number(e.target.value))}
+            disabled={booting || loading || locating}
+            onChange={(e) => {
+              setWalkMeters(Number(e.target.value));
+              clearResult();
+            }}
             className="w-full accent-[var(--brand)]"
           />
-          <p className="mt-1 text-[11px] text-ink-soft">
-            Shorter = fewer long walks · Longer = more transfer options
-          </p>
         </div>
 
         <div className="mt-4">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-soft">
-            Prefer
+            {t("prefer")}
           </p>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {(
-              [
-                ["balanced", "Balanced time"],
-                ["fewer_walks", "Fewer walks"],
-                ["fewer_hops", "Fewer hops"],
-              ] as const
-            ).map(([id, label]) => (
+          <div className="grid grid-cols-3 gap-2">
+            {(["balanced", "fewer_walks", "fewer_hops"] as const).map((id) => (
               <button
                 key={id}
                 type="button"
-                onClick={() => setSortMode(id)}
+                aria-pressed={sortMode === id}
+                disabled={booting || loading || locating}
+                onClick={() => {
+                  setSortMode(id);
+                  if (plans && id !== sortMode) void runPlan(false, id);
+                }}
                 className={`min-h-11 rounded-2xl text-sm font-semibold transition ${
                   sortMode === id
                     ? "bg-brand text-white"
                     : "border border-line bg-bg-elevated text-ink-soft"
                 }`}
               >
-                {label}
+                {t(id)}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+        <div className="mt-5 flex flex-wrap gap-2">
           <button
             type="button"
-            disabled={!canPlan || loading || booting}
+            disabled={!canPlan || loading || booting || locating || Boolean(atDestination)}
             onClick={() => void runPlan(true)}
             className="min-h-12 flex-1 rounded-2xl bg-accent text-sm font-bold text-accent-ink transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {loading || booting ? "Planning…" : "Find trips"}
+            {loading || booting ? t("searching") : t("find_trips")}
           </button>
-          <button
+          {!gps && <button
             type="button"
-            disabled={!canPlan}
+            disabled={!canPlan || locating || loading || booting}
             onClick={() => void shareTrip()}
             className="min-h-12 rounded-2xl border border-line bg-white px-4 text-sm font-semibold text-ink-soft disabled:opacity-50"
           >
-            Share trip
-          </button>
+            {t("share_trip")}
+          </button>}
+          {from && to && !gps && selectedPlan && (
+            <>
+              <button type="button" className="btn-secondary" disabled={locating}
+                aria-label={t("qr_trip")}
+                onClick={() => {
+                  const path = buildShareUrl(from, to, maxTransfers, sortMode, walkMeters, selectedPlan.id);
+                  setQrUrl(new URL(path, window.location.origin).href);
+                  qrDialog.current?.showModal();
+                }}>QR</button>
+              <dialog className="surface trip-qr" ref={qrDialog} aria-label={t("qr_trip")}>
+                <h2 className="text-lg font-bold">{t("qr_trip")}</h2>
+                <p className="my-3 text-sm">{from.name_en} → {to.name_en}</p>
+                {qrUrl && <QRCodeSVG value={qrUrl} marginSize={4} size={300} title={t("qr_trip")} />}
+                <button className="btn-primary mt-3 w-full" onClick={() => qrDialog.current?.close()}>{t("close")}</button>
+              </dialog>
+            </>
+          )}
         </div>
+        {atDestination && <p role="status" className="mt-3 text-sm text-brand">{t("gps_arrived")}</p>}
         {shareNote ? (
           <p className="mt-2 break-all text-xs text-brand">{shareNote}</p>
         ) : null}
@@ -376,9 +491,9 @@ export function TripPlanner() {
       </div>
 
       {recent.length ? (
-        <div className="mt-4 surface-quiet p-4 backdrop-blur">
+        <div className="surface-quiet order-last min-w-0 p-4 lg:col-span-full">
           <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">
-            Recent
+            {t("recent_trips")}
           </p>
           <ul className="mt-2 space-y-2">
             {recent.map((item) => (
@@ -386,10 +501,10 @@ export function TripPlanner() {
                 <button
                   type="button"
                   className="w-full rounded-2xl px-2 py-2 text-left text-sm hover:bg-brand/8"
+                  disabled={loading || booting || locating}
                   onClick={() => {
-                    setFrom(item.from);
+                    changeOrigin(item.from);
                     setTo(item.to);
-                    setPlans(null);
                   }}
                 >
                   <span className="font-semibold text-ink">
@@ -409,67 +524,51 @@ export function TripPlanner() {
       ) : null}
 
       {sortedPlans ? (
-        <div className="mt-5 space-y-3">
-          <p className="text-sm text-ink-soft">
+        <div className="min-w-0 space-y-3" aria-live="polite">
+          <p className="font-display text-lg font-bold">
             {sortedPlans.length
-              ? `${sortedPlans.length} option${sortedPlans.length === 1 ? "" : "s"} · walk≤${clampWalkTransferMeters(walkMeters)}m · sorted by ${
-                  sortMode === "fewer_walks"
-                    ? "fewer walks"
-                    : sortMode === "fewer_hops"
-                      ? "fewer hops"
-                      : "balanced time"
-                }`
-              : "No trips found with these settings."}
+              ? `${t("compare")} · ${sortedPlans.length}`
+              : t(gps ? "gps_empty" : "empty_plans")}
           </p>
+          {sortedPlans.length > 0 && (
+            <div className="flex snap-x gap-2 overflow-x-auto p-1 pb-3">
+              {sortedPlans.map((plan) => (
+                <button key={plan.id} type="button" aria-pressed={selectedPlan?.id === plan.id}
+                  onClick={() => selectTrip(plan)}
+                  className="w-48 shrink-0 snap-start rounded-2xl border border-line bg-bg-elevated p-3 text-left text-sm aria-pressed:border-brand aria-pressed:bg-brand-soft">
+                  <span className="block text-lg font-bold text-brand">{formatDuration(plan.estimated_minutes ?? 1)}</span>
+                  <span className="my-1 block font-bold">{tripLines(plan)}</span>
+                  <span className="text-xs text-ink-soft">
+                    {plan.transfers ? t("changes", { n: plan.transfers }) : t("direct")} · {t("walking")} {formatDistance(plan.total_walk_meters)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
 
-          {selectedPlan ? (
+          {selectedPlan && !offline ? (
             <div className="overflow-hidden surface p-3 backdrop-blur">
               <p className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-ink-soft">
-                Selected trip map
+                {t("trip_map")}
               </p>
               <TripMap plan={selectedPlan} className="h-64 w-full sm:h-80" />
               <p className="mt-2 px-1 text-[11px] text-ink-soft">
-                Solid lines = bus · dashed = walk · amber = transfer
+                {t("map_key")}
               </p>
             </div>
           ) : null}
 
-          {sortedPlans.map((plan) => {
-            const active = selectedPlan?.id === plan.id;
-            const arrive = plan.estimated_arrive_at
-              ? formatClock(new Date(plan.estimated_arrive_at))
-              : null;
-            return (
+          {plan && (
               <article
                 key={plan.id}
-                className={`rounded-[var(--radius-lg)] border p-4 transition ${
-                  active
-                    ? "border-brand bg-bg-elevated shadow-[var(--shadow)]"
-                    : "border-line bg-bg-elevated/80"
-                }`}
+                className="surface p-4"
               >
-                <button
-                  type="button"
-                  className="w-full text-left"
-                  onClick={() => {
-                    setSelectedPlanId(plan.id);
-                    if (from && to) {
-                      syncUrl(
-                        from,
-                        to,
-                        maxTransfers,
-                        sortMode,
-                        clampWalkTransferMeters(walkMeters),
-                        plan.id,
-                      );
-                    }
-                  }}
-                >
+                <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-brand px-2.5 py-1 text-xs font-bold text-white">
                       {plan.transfers === 0
-                        ? "Direct"
-                        : `${plan.transfers} transfer${plan.transfers > 1 ? "s" : ""}`}
+                        ? t("direct")
+                        : t("changes", { n: plan.transfers })}
                     </span>
                     <span className="rounded-full bg-accent/30 px-2.5 py-1 text-xs font-bold text-accent-ink">
                       {formatDuration(plan.estimated_minutes ?? 1)}
@@ -480,13 +579,13 @@ export function TripPlanner() {
                       </span>
                     ) : null}
                     <span className="text-sm font-semibold text-ink">
-                      {plan.summary}
+                      {tripLines(plan)}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-ink-soft">
-                    {plan.total_ride_stops} stop hops
+                    {t("stop_total", { n: plan.total_ride_stops })}
                     {plan.total_walk_meters
-                      ? ` · walk ${formatDistance(plan.total_walk_meters)}`
+                      ? ` · ${t("walking")} ${formatDistance(plan.total_walk_meters)}`
                       : ""}
                     {typeof plan.ride_minutes === "number"
                       ? ` · ride ~${plan.ride_minutes}m`
@@ -497,7 +596,7 @@ export function TripPlanner() {
                     {" · "}
                     {t("plan_eta_badge")}
                   </p>
-                </button>
+                </div>
 
                 <ol className="mt-3 space-y-2">
                   {plan.legs.map((leg, idx) =>
@@ -511,13 +610,13 @@ export function TripPlanner() {
                             href={`/routes/${leg.slug}`}
                             className="font-bold text-brand"
                           >
-                            Line {leg.bus_line}
+                            {t("line")} {leg.bus_line}
                           </Link>
                           <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-brand">
                             {leg.direction_label}
                           </span>
                           <span className="text-xs text-ink-soft">
-                            {leg.stop_count} stops · #{leg.from_index}→#
+                            {t("stop_total", { n: leg.stop_count })} · #{leg.from_index}→#
                             {leg.to_index}
                           </span>
                         </div>
@@ -529,6 +628,11 @@ export function TripPlanner() {
                         <p className="mm text-xs text-ink-soft">
                           {leg.from_stop.stop_name_mm} → {leg.to_stop.stop_name_mm}
                         </p>
+                        <p className="mt-1 text-xs text-ink-soft">
+                          {leg.from_stop.road} · {t("board_side", {
+                            side: t(`lane_${leg.from_stop.lane ?? "unspecified"}`),
+                          })}
+                        </p>
                       </li>
                     ) : (
                       <li
@@ -536,16 +640,20 @@ export function TripPlanner() {
                         className="rounded-2xl border border-dashed border-line px-3 py-2 text-sm text-ink-soft"
                       >
                         <p>
-                          Walk {formatDistance(leg.distance_meters)}
-                          {leg.reason === "cross_to_lane"
-                            ? " to the correct lane/curb"
-                            : " to transfer"}
+                          {leg.reason === "access" ? t("gps_access", {
+                            distance: formatDistance(leg.distance_meters),
+                            stop: locale === "mm" ? leg.to_stop.stop_name_mm || leg.to_stop.stop_name_en : leg.to_stop.stop_name_en,
+                          }) : t(leg.reason === "destination"
+                            ? "walk_exit"
+                            : leg.reason === "cross_to_lane" ? "walk_board" : "walk_transfer",
+                          { distance: formatDistance(leg.distance_meters) })}
                         </p>
+                        <p className="mt-1 text-xs text-amber-900">{t("crossing_hint")}</p>
                         <span className="mm block text-xs">
                           {leg.from_stop.stop_name_mm} → {leg.to_stop.stop_name_mm}
                         </span>
-                        {(() => {
-                          const urls = mapsWalkUrls(leg.from_stop, leg.to_stop);
+                        {!offline && (() => {
+                          const urls = mapsWalkUrls(leg.reason === "access" ? null : leg.from_stop, leg.to_stop);
                           return (
                             <span className="mt-2 flex flex-wrap gap-2">
                               <a
@@ -572,8 +680,7 @@ export function TripPlanner() {
                   )}
                 </ol>
               </article>
-            );
-          })}
+          )}
         </div>
       ) : null}
     </div>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useLocale } from "@/lib/i18n";
+import { useDeviceValue } from "@/lib/use-device-value";
 
 type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>;
@@ -12,6 +13,7 @@ const DISMISS_KEY = "ybs-finder-install-dismissed";
 
 export function InstallPrompt() {
   const { t } = useLocale();
+  const [dismissed, saveDismissed] = useDeviceValue(DISMISS_KEY);
   const [deferred, setDeferred] = useState<BeforeInstallPromptEvent | null>(
     null,
   );
@@ -19,7 +21,7 @@ export function InstallPrompt() {
   const [iosHint, setIosHint] = useState(false);
 
   useEffect(() => {
-    if (window.localStorage.getItem(DISMISS_KEY) === "1") return;
+    if (dismissed === "1") return;
 
     const isStandalone =
       window.matchMedia("(display-mode: standalone)").matches ||
@@ -52,9 +54,9 @@ export function InstallPrompt() {
     }
 
     return () => window.removeEventListener("beforeinstallprompt", onBip);
-  }, []);
+  }, [dismissed]);
 
-  if (!visible) return null;
+  if (!visible || dismissed === "1") return null;
 
   async function install() {
     if (!deferred) return;
@@ -65,12 +67,12 @@ export function InstallPrompt() {
   }
 
   function dismiss() {
-    window.localStorage.setItem(DISMISS_KEY, "1");
+    saveDismissed("1");
     setVisible(false);
   }
 
   return (
-    <div className="fixed inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-50 px-3 md:bottom-4">
+    <div className="fixed inset-x-0 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-50 px-3 lg:bottom-4">
       <div className="surface mx-auto flex max-w-lg items-start gap-3 p-4 shadow-[var(--shadow)]">
         <div className="min-w-0 flex-1">
           <p className="font-[family-name:var(--font-syne)] font-bold tracking-tight text-ink">

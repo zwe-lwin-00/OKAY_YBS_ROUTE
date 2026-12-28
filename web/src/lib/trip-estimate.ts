@@ -1,13 +1,18 @@
 import { haversineMeters } from "./geo";
-import type { TripLeg, TripPlan } from "./types";
+import type { SortMode, TripLeg, TripPlan } from "./types";
 
 /** Static planning estimates — not live ETA. */
 export const BUS_SPEED_KMH = 16;
 export const WALK_SPEED_KMH = 4.5;
 export const DWELL_SECONDS_PER_STOP = 28;
 export const TRANSFER_PENALTY_MINUTES = 3.5;
+export const MAX_TRANSFER_METERS = 300;
 
-export type SortMode = "balanced" | "fewer_walks" | "fewer_hops";
+export type { SortMode } from "./types";
+
+export function travelMinutes(meters: number, speedKmh: number): number {
+  return (meters / 1000 / speedKmh) * 60;
+}
 
 export function formatDuration(minutes: number): string {
   const m = Math.max(1, Math.round(minutes));
@@ -42,7 +47,7 @@ export function estimatePlan(plan: TripPlan): {
 
   for (const leg of plan.legs) {
     if (leg.type === "walk") {
-      walkMinutes += (leg.distance_meters / 1000 / WALK_SPEED_KMH) * 60;
+      walkMinutes += travelMinutes(leg.distance_meters, WALK_SPEED_KMH);
       continue;
     }
 
@@ -58,8 +63,7 @@ export function estimatePlan(plan: TripPlan): {
             longitude: leg.to_stop.longitude,
           },
         ];
-    const distKm = pathDistanceMeters(path) / 1000;
-    const moving = (distKm / BUS_SPEED_KMH) * 60;
+    const moving = travelMinutes(pathDistanceMeters(path), BUS_SPEED_KMH);
     const dwell = (Math.max(0, leg.stop_count - 1) * DWELL_SECONDS_PER_STOP) / 60;
     rideMinutes += moving + dwell;
   }
@@ -74,7 +78,7 @@ export function estimatePlan(plan: TripPlan): {
 
 export function enrichPlanEstimates(plan: TripPlan): TripPlan {
   const est = estimatePlan(plan);
-  const minutes = Math.round(est.estimated_minutes);
+  const minutes = Math.max(1, Math.round(est.estimated_minutes));
   const arrive = new Date(Date.now() + minutes * 60_000);
   return {
     ...plan,
@@ -88,7 +92,7 @@ export function enrichPlanEstimates(plan: TripPlan): TripPlan {
 
 export function clampWalkTransferMeters(meters: number): number {
   if (!Number.isFinite(meters)) return 130;
-  return Math.min(300, Math.max(60, Math.round(meters)));
+  return Math.min(MAX_TRANSFER_METERS, Math.max(60, Math.round(meters)));
 }
 
 export function sortPlans(plans: TripPlan[], mode: SortMode): TripPlan[] {
@@ -121,18 +125,20 @@ export function sortPlans(plans: TripPlan[], mode: SortMode): TripPlan[] {
 }
 
 export function mapsWalkUrls(
-  from: { latitude: number; longitude: number },
+  from: { latitude: number; longitude: number } | null,
   to: { latitude: number; longitude: number },
 ): { google: string; apple: string } {
-  const o = `${from.latitude},${from.longitude}`;
+  const o = from && `${from.latitude},${from.longitude}`;
   const d = `${to.latitude},${to.longitude}`;
   return {
-    google: `https://www.google.com/maps/dir/?api=1&origin=${o}&destination=${d}&travelmode=walking`,
-    apple: `https://maps.apple.com/?saddr=${o}&daddr=${d}&dirflg=w`,
+    google: `https://www.google.com/maps/dir/?api=1${o ? `&origin=${o}` : ""}&destination=${d}&travelmode=walking`,
+    apple: `https://maps.apple.com/?${o ? `saddr=${o}&` : ""}daddr=${d}&dirflg=w`,
   };
 }
 
 export function collectTripPath(legs: TripLeg[]): {
+  start?: [number, number];
+  end?: [number, number];
   ridePaths: {
     bus_line: string;
     direction: string;
@@ -175,14 +181,6 @@ export function collectTripPath(legs: TripLeg[]): {
           longitude: leg.to_stop.longitude,
         },
       });
-      transfers.push({
-        latitude: leg.to_stop.latitude,
-        longitude: leg.to_stop.longitude,
-        label:
-          leg.reason === "cross_to_lane"
-            ? "Cross to lane"
-            : `Transfer · ${leg.to_stop.stop_name_en}`,
-      });
       continue;
     }
 
@@ -199,6 +197,13 @@ export function collectTripPath(legs: TripLeg[]): {
               longitude: leg.to_stop.longitude,
             },
           ];
+    if (ridePaths.length) {
+      transfers.push({
+        latitude: leg.from_stop.latitude,
+        longitude: leg.from_stop.longitude,
+        label: `Transfer · ${leg.from_stop.stop_name_en}`,
+      });
+    }
     ridePaths.push({
       bus_line: leg.bus_line,
       direction: leg.direction,
@@ -206,5 +211,11 @@ export function collectTripPath(legs: TripLeg[]): {
     });
   }
 
-  return { ridePaths, transfers, walks };
+  const first = legs[0]?.from_stop;
+  const last = legs.at(-1)?.to_stop;
+  return {
+    start: first && [first.latitude, first.longitude],
+    end: last && [last.latitude, last.longitude],
+    ridePaths, transfers, walks,
+  };
 }

@@ -1,4 +1,21 @@
 const EARTH_RADIUS_M = 6371000;
+export const BOARDING_RADIUS_METERS = 1200;
+export const AT_DESTINATION_METERS = 20;
+
+export function requestLocation(
+  success: PositionCallback,
+  failure: PositionErrorCallback,
+  signal: AbortSignal,
+) {
+  // getCurrentPosition has no native cancellation when the requesting page is left.
+  navigator.geolocation.getCurrentPosition((position) => {
+    if (!signal.aborted) success(position);
+  }, (error) => {
+    if (!signal.aborted) failure(error);
+  }, {
+    enableHighAccuracy: true, timeout: 12000, maximumAge: 30000,
+  });
+}
 
 function toRad(deg: number) {
   return (deg * Math.PI) / 180;

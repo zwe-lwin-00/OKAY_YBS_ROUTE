@@ -10,6 +10,7 @@ import {
   useMap,
 } from "react-leaflet";
 import L from "leaflet";
+import type { collectTripPath } from "@/lib/trip-estimate";
 
 const COLORS = ["#0b6b52", "#c47a00", "#1d4f91", "#8a2f5b"];
 
@@ -34,29 +35,18 @@ const endIcon = L.divIcon({
   iconAnchor: [9, 9],
 });
 
-type Props = {
-  ridePaths: {
-    bus_line: string;
-    direction: string;
-    points: { latitude: number; longitude: number }[];
-  }[];
-  transfers: { latitude: number; longitude: number; label: string }[];
-  walks: {
-    from: { latitude: number; longitude: number };
-    to: { latitude: number; longitude: number };
-  }[];
-};
+type Props = ReturnType<typeof collectTripPath>;
 
 function FitBounds({ points }: { points: [number, number][] }) {
   const map = useMap();
   useEffect(() => {
     if (points.length < 2) return;
-    map.fitBounds(L.latLngBounds(points), { padding: [28, 28] });
+    map.fitBounds(L.latLngBounds(points), { padding: [28, 28], animate: false });
   }, [map, points]);
   return null;
 }
 
-export function TripMapInner({ ridePaths, transfers, walks }: Props) {
+export function TripMapInner({ ridePaths, transfers, walks, start, end }: Props) {
   const allPoints = useMemo(() => {
     const pts: [number, number][] = [];
     for (const ride of ridePaths) {
@@ -72,13 +62,12 @@ export function TripMapInner({ ridePaths, transfers, walks }: Props) {
   }, [ridePaths, walks]);
 
   const center = allPoints[Math.floor(allPoints.length / 2)] ?? [16.8, 96.15];
-  const start = allPoints[0];
-  const end = allPoints[allPoints.length - 1];
 
   return (
     <MapContainer
       center={center}
       zoom={12}
+      zoomAnimation={false}
       scrollWheelZoom={false}
       className="h-full w-full"
       style={{ minHeight: 260 }}

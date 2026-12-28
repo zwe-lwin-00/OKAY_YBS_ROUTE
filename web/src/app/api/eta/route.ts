@@ -1,20 +1,18 @@
 import { NextResponse } from "next/server";
 import { etaForPlan, liveEtaProvider } from "@/lib/eta";
 import { planTrips } from "@/lib/transit-index";
-import { clampWalkTransferMeters } from "@/lib/trip-estimate";
+import { planOptions } from "@/lib/api-limits";
 
 /**
  * Static ETA for a trip (or placeholder for future live feed).
- * Query: from, to, optional maxTransfers, walk, planId
+ * Accept both API parameters and planner share links.
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const from = searchParams.get("from");
   const to = searchParams.get("to");
   const stopId = searchParams.get("stopId");
-  const maxTransfers = Number(searchParams.get("maxTransfers") ?? 2);
-  const walk = Number(searchParams.get("walk") ?? 130);
-  const planId = searchParams.get("planId");
+  const planId = searchParams.get("planId") ?? searchParams.get("plan");
 
   // Future live hook
   if (stopId && liveEtaProvider.getVehicleEtas) {
@@ -34,23 +32,14 @@ export async function GET(request: Request) {
     );
   }
 
-  const transfers = ([0, 1, 2, 3].includes(maxTransfers)
-    ? maxTransfers
-    : 2) as 0 | 1 | 2 | 3;
-
-  const result = await planTrips(from, to, {
-    maxTransfers: transfers,
-    limit: 8,
-    walkTransferMeters: clampWalkTransferMeters(walk),
-  });
+  const result = await planTrips(from, to, planOptions(searchParams, planId ? 12 : 8));
   if (!result) {
     return NextResponse.json({ error: "Unknown from/to stop" }, { status: 404 });
   }
 
-  const plan =
-    (planId ? result.plans.find((p) => p.id === planId) : null) ??
-    result.plans[0];
+  const plan = planId ? result.plans.find((p) => p.id === planId) : result.plans[0];
   if (!plan) {
+    if (planId) return NextResponse.json({ error: "Selected trip not found" }, { status: 404 });
     return NextResponse.json({
       source: "static_estimate",
       from: result.from,

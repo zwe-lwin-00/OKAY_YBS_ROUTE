@@ -1,11 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import type { RouteSummary } from "@/lib/types";
 import { filterRoutes, uniqueAgencies } from "@/lib/search";
 import { useLocale } from "@/lib/i18n";
 import { EmptyState } from "./EmptyState";
 import { RouteRow } from "./RouteRow";
+import { useStopSearch } from "./useStopSearch";
 
 export function RoutesExplorer({
   routes,
@@ -19,10 +21,13 @@ export function RoutesExplorer({
   const [qrOnly, setQrOnly] = useState(false);
   const [agency, setAgency] = useState("");
   const agencies = useMemo(() => uniqueAgencies(routes), [routes]);
+  const textSearch = Boolean(query.trim()) && !/^(?:ybs\s*)?[0-9၀-၉]+$/i.test(query.trim());
+  const showStops = textSearch && !qrOnly && !agency;
+  const search = useStopSearch(textSearch ? query : null);
 
   const filtered = useMemo(
-    () => filterRoutes(routes, query, { qrOnly, agency: agency || undefined }),
-    [routes, query, qrOnly, agency],
+    () => filterRoutes(routes, query, { qrOnly, agency, serving: search?.routes }),
+    [routes, query, qrOnly, agency, search],
   );
 
   return (
@@ -58,7 +63,7 @@ export function RoutesExplorer({
             onChange={(e) => setAgency(e.target.value)}
             className="min-h-11 rounded-full border border-line bg-bg-elevated px-3 text-sm outline-none"
           >
-            <option value="">All agencies</option>
+            <option value="">{t("all_agencies")}</option>
             {agencies.map((a) => (
               <option key={a} value={a}>
                 {a}
@@ -67,6 +72,28 @@ export function RoutesExplorer({
           </select>
         </div>
       </div>
+
+      {textSearch && (!search ? (
+        <p className="mt-4 text-sm text-ink-soft" role="status">{t("searching")}</p>
+      ) : search.failed ? (
+        <p className="mt-4 text-sm text-red-700" role="alert">{t("search_failed")}</p>
+      ) : showStops && search.stops.length > 0 ? (
+        <section className="mt-4">
+          <h2 className="text-sm font-semibold text-ink">{t("nav_stops")}</h2>
+          <div className="mt-2 surface px-3">
+            {search.stops.slice(0, 4).map((stop) => (
+              <Link key={stop.id} href={`/stops?id=${encodeURIComponent(stop.short_id ?? stop.id)}`}
+                className="block border-b border-line py-3 last:border-0">
+                <span className="font-semibold text-brand">{stop.name_en} · {stop.name_mm}</span>
+                <span className="block text-xs text-ink-soft">
+                  {stop.road} · {t("routes_count", { n: stop.route_count })}
+                  {stop.ambiguous && ` · ${stop.latitude.toFixed(4)}, ${stop.longitude.toFixed(4)}`}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      ) : null)}
 
       <p className="mt-4 text-sm text-ink-soft">
         {t("routes_count", { n: filtered.length })}
@@ -78,11 +105,11 @@ export function RoutesExplorer({
             <RouteRow key={route.slug} route={route} />
           ))}
         </div>
-      ) : (
+      ) : !textSearch || (search && (!showStops || !search.stops.length)) ? (
         <div className="mt-3">
           <EmptyState title={t("empty_routes")} />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

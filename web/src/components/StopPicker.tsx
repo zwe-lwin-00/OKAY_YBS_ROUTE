@@ -3,11 +3,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { StopPlace } from "@/lib/types";
 import { useLocale } from "@/lib/i18n";
+import { useStopSearch } from "./useStopSearch";
 
 type StopPickerProps = {
   label: string;
   placeholder: string;
-  value: StopPlace | null;
+  value: StopPlace | null | undefined;
   onChange: (place: StopPlace | null) => void;
 };
 
@@ -19,15 +20,11 @@ export function StopPicker({
 }: StopPickerProps) {
   const id = useId();
   const { t } = useLocale();
-  const [query, setQuery] = useState(value?.name_en ?? "");
+  const [input, setInput] = useState("");
+  const query = value?.name_en ?? input;
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [results, setResults] = useState<StopPlace[]>([]);
+  const search = useStopSearch(open ? query : null);
   const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (value) setQuery(value.name_en);
-  }, [value]);
 
   useEffect(() => {
     function onDoc(e: MouseEvent) {
@@ -37,37 +34,14 @@ export function StopPicker({
     return () => document.removeEventListener("mousedown", onDoc);
   }, []);
 
-  useEffect(() => {
-    if (!open) return;
-    const q = query.trim();
-    if (value && q === value.name_en) return;
-
-    const handle = window.setTimeout(async () => {
-      setLoading(true);
-      try {
-        const res = await fetch(
-          `/api/stops/search?q=${encodeURIComponent(q)}&limit=12`,
-        );
-        const data = (await res.json()) as { stops: StopPlace[] };
-        setResults(data.stops ?? []);
-      } catch {
-        setResults([]);
-      } finally {
-        setLoading(false);
-      }
-    }, 220);
-
-    return () => window.clearTimeout(handle);
-  }, [query, open, value]);
-
   const ambiguousInResults = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const s of results) {
+    for (const s of search?.stops ?? []) {
       const key = s.name_en.trim().toLowerCase();
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return counts;
-  }, [results]);
+  }, [search]);
 
   return (
     <div ref={wrapRef} className="relative">
@@ -80,14 +54,19 @@ export function StopPicker({
       <div className="flex items-center gap-2 rounded-2xl border border-line bg-white/85 p-2 shadow-[var(--shadow)] backdrop-blur">
         <input
           id={id}
+          aria-autocomplete="list"
+          aria-controls={open ? `${id}-options` : undefined}
           value={query}
           placeholder={placeholder}
           autoComplete="off"
           onFocus={() => setOpen(true)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setOpen(false);
+          }}
           onChange={(e) => {
-            setQuery(e.target.value);
+            setInput(e.target.value);
             setOpen(true);
-            if (value) onChange(null);
+            if (value !== null) onChange(null);
           }}
           className="min-h-11 min-w-0 flex-1 bg-transparent px-2 text-base outline-none placeholder:text-ink-soft/70"
         />
@@ -97,7 +76,7 @@ export function StopPicker({
             className="rounded-xl px-2 py-2 text-xs font-semibold text-ink-soft"
             onClick={() => {
               onChange(null);
-              setQuery("");
+              setInput("");
               setOpen(true);
             }}
           >
@@ -121,11 +100,13 @@ export function StopPicker({
       ) : null}
 
       {open ? (
-        <ul className="absolute z-30 mt-2 max-h-72 w-full overflow-auto rounded-2xl border border-line bg-white py-1 shadow-[var(--shadow)]">
-          {loading ? (
+        <ul id={`${id}-options`} className="stop-options relative z-30 mt-2 max-h-72 w-full overflow-auto rounded-2xl border border-line bg-bg-elevated py-1 shadow-[var(--shadow)] lg:absolute">
+          {!search ? (
             <li className="px-3 py-3 text-sm text-ink-soft">{t("searching")}</li>
-          ) : results.length ? (
-            results.map((stop) => {
+          ) : search.failed ? (
+            <li className="px-3 py-3 text-sm text-red-700" role="alert">{t("search_failed")}</li>
+          ) : search.stops.length ? (
+            search.stops.map((stop) => {
               const nameKey = stop.name_en.trim().toLowerCase();
               const dupInList = (ambiguousInResults.get(nameKey) ?? 0) > 1;
               const showAmbiguous = stop.ambiguous || dupInList;
@@ -136,7 +117,7 @@ export function StopPicker({
                     className="flex w-full flex-col items-start px-3 py-2.5 text-left hover:bg-brand/8"
                     onClick={() => {
                       onChange(stop);
-                      setQuery(stop.name_en);
+                      setInput("");
                       setOpen(false);
                     }}
                   >

@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import { useLocale } from "@/lib/i18n";
+import { useDeviceValue } from "@/lib/use-device-value";
+import { useOfflineIndex } from "./OfflineContext";
 
 type SearchBarProps = {
   initialQuery?: string;
@@ -18,15 +20,27 @@ export function SearchBar({
   large = false,
 }: SearchBarProps) {
   const router = useRouter();
+  const offline = useOfflineIndex();
+  function search(q: string) {
+    const path = q ? `/routes?q=${encodeURIComponent(q)}` : "/routes";
+    if (offline) window.history.pushState(null, "", path);
+    else router.push(path);
+  }
   const { t } = useLocale();
   const [query, setQuery] = useState(initialQuery);
   const [focused, setFocused] = useState(false);
   const ph = placeholder ?? t("search_routes_ph");
+  const [stored, save, failed] = useDeviceValue("ybs-recent-searches");
+  const recent = new URLSearchParams(stored).getAll("q");
 
   function onSubmit(e: FormEvent) {
     e.preventDefault();
     const q = query.trim();
-    router.push(q ? `/routes?q=${encodeURIComponent(q)}` : "/routes");
+    if (q) {
+      const entries = [q, ...recent.filter((item) => item !== q)].slice(0, 5);
+      save(new URLSearchParams(entries.map((item) => ["q", item])).toString());
+    }
+    search(q);
   }
 
   return (
@@ -75,13 +89,25 @@ export function SearchBar({
         />
         <button
           type="submit"
-          className={`shrink-0 rounded-full bg-brand font-semibold text-white transition hover:bg-brand-deep active:scale-[0.98] ${
+          className={`shrink-0 rounded-xl bg-accent font-bold text-accent-ink transition hover:brightness-105 active:scale-[0.98] ${
             large ? "min-h-11 px-5 text-sm" : "min-h-10 px-4 text-sm"
           }`}
         >
           {t("search")}
         </button>
       </div>
+      {recent.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-white" aria-label={t("recent_searches")}>
+          {recent.map((item) => (
+            <button key={item} type="button" className="max-w-40 truncate rounded-full border border-white/40 px-3 py-2 hover:bg-white/15"
+              onClick={() => search(item)}>
+              {item}
+            </button>
+          ))}
+          <button type="button" className="p-2 underline" onClick={() => save("")}>{t("clear")}</button>
+        </div>
+      )}
+      {failed && <p className="text-white" role="alert">{t("storage_error")}</p>}
     </form>
   );
 }

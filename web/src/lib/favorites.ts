@@ -1,57 +1,47 @@
+"use client";
+
+import { useMemo } from "react";
 import type { RouteSummary, StopPlace } from "./types";
+import { useDeviceValue } from "./use-device-value";
+import { isStoredStop } from "./recent-trips";
 
-const ROUTES_KEY = "ybs-finder-fav-routes-v1";
-const STOPS_KEY = "ybs-finder-fav-stops-v1";
+function useFavorites<T extends RouteSummary | StopPlace>(key: string, identify: (item: T) => string) {
+  const [raw, save, failed] = useDeviceValue(key, false);
+  const items = useMemo<T[]>(() => {
+    if (!raw) return [];
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const valid = parsed.filter((item: T) => item && typeof identify(item) === "string" &&
+          ("slug" in item ? typeof item.bus_line === "string" && typeof item.line_name === "string" &&
+            typeof item.agency === "string" && Number.isInteger(item.total_stops) &&
+            !("id" in item) : isStoredStop(item)));
+        if (valid.length !== parsed.length) console.warn("Ignoring invalid favorites", key);
+        return valid;
+      }
+      console.warn("Invalid favorites list", key);
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      console.warn("Invalid stored favorites", key, error);
+    }
+    return [];
+  }, [raw, key, identify]);
 
-function readJson<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
+  function toggle(item: T) {
+    const rest = items.filter((saved) => identify(saved) !== identify(item));
+    save(JSON.stringify(rest.length === items.length ? [item, ...rest].slice(0, 40) : rest));
   }
+
+  return { items, toggle, failed };
 }
 
-function writeJson(key: string, value: unknown) {
-  window.localStorage.setItem(key, JSON.stringify(value));
+const routeKey = (route: RouteSummary) => route.slug;
+const stopKey = (stop: StopPlace) => stop.id;
+
+export function useFavoriteRoutes() {
+  return useFavorites("ybs-finder-fav-routes-v1", routeKey);
 }
 
-export function loadFavoriteRoutes(): RouteSummary[] {
-  return readJson<RouteSummary[]>(ROUTES_KEY, []);
-}
-
-export function loadFavoriteStops(): StopPlace[] {
-  return readJson<StopPlace[]>(STOPS_KEY, []);
-}
-
-export function isFavoriteRoute(slug: string): boolean {
-  return loadFavoriteRoutes().some((r) => r.slug === slug);
-}
-
-export function isFavoriteStop(id: string): boolean {
-  return loadFavoriteStops().some(
-    (s) => s.id === id || s.short_id === id,
-  );
-}
-
-export function toggleFavoriteRoute(route: RouteSummary): RouteSummary[] {
-  const current = loadFavoriteRoutes();
-  const exists = current.some((r) => r.slug === route.slug);
-  const next = exists
-    ? current.filter((r) => r.slug !== route.slug)
-    : [route, ...current].slice(0, 40);
-  writeJson(ROUTES_KEY, next);
-  return next;
-}
-
-export function toggleFavoriteStop(stop: StopPlace): StopPlace[] {
-  const current = loadFavoriteStops();
-  const exists = current.some((s) => s.id === stop.id);
-  const next = exists
-    ? current.filter((s) => s.id !== stop.id)
-    : [stop, ...current].slice(0, 40);
-  writeJson(STOPS_KEY, next);
-  return next;
+export function useFavoriteStops() {
+  return useFavorites("ybs-finder-fav-stops-v1", stopKey);
 }
