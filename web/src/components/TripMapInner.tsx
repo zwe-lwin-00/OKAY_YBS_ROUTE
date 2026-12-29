@@ -174,6 +174,17 @@ export function TripMapInner({ ridePaths, transfers, walks, start, end, currentL
           <button type="button" aria-pressed={selectionRole === "to"}
             onClick={() => setSelectionRole("to")}>{t("destination")}</button>
         </>}
+        {showAllStops && stopQuery.trim() && visibleMapStops.length > 0 && (
+          <div className="map-stop-results" aria-label={t("map_search_stops")}>
+            {visibleMapStops.slice(0, 8).map((stop) => (
+              <button key={stop.id} type="button" onClick={() => onSelectStop?.(stop, selectionRole)}>
+                <span>{stop.name_en}</span>
+                <small>{stop.name_mm}</small>
+                <em>{stop.routes.slice(0, 6).map((route) => route.bus_line).join(" · ")}</em>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {ridePaths.map((ride, i) => (

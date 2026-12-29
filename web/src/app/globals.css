@@ -224,6 +224,18 @@ html[lang=my] .mobile-nav a { font-size: clamp(10px, 2.7vw, .75rem); }
 }
 .map-toolbox button[aria-pressed=true] { color: white; background: #0c6b52; }
 .map-toolbox > span { align-self: center; padding: 0 .2rem; font-size: .7rem; font-weight: 600; color: #5a6f64; }
+.map-stop-results {
+  flex-basis: 100%; max-height: 11rem; overflow: auto; border-radius: .65rem;
+  background: white; box-shadow: 0 2px 10px #0002;
+}
+.map-stop-results button {
+  display: grid; width: 100%; min-height: 3rem; padding: .5rem .65rem; border-radius: 0;
+  border-bottom: 1px solid #0001; text-align: left; background: white;
+}
+.map-stop-results button:last-child { border-bottom: 0; }
+.map-stop-results span { font-size: .78rem; color: #10241a; }
+.map-stop-results small { color: #5a6f64; font-weight: 500; }
+.map-stop-results em { color: #0c6b52; font-size: .65rem; font-style: normal; }
 .map-stop-routes { display: flex; flex-wrap: wrap; gap: .2rem; margin-top: .35rem; }
 .map-stop-routes span { padding: .15rem .3rem; border-radius: .3rem; color: white; background: #0c6b52; font-weight: 700; }
 .map-use-stop { margin-top: .5rem; min-height: 2.25rem; width: 100%; border-radius: .5rem; color: white; background: #0c6b52; font-weight: 700; }

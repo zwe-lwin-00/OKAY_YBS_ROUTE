@@ -407,10 +407,9 @@ test("home search shows bus alternatives and ordered stops for the selected ride
   assert.equal(mapBeforeDetails, true);
   await button(page, "All bus stops").click();
   await page.getByLabel("Find a stop on the map").fill("Kyi Su");
-  const namedStop = page.locator('.trip-stop-cluster[title*="Kyi Su"]').first();
-  await namedStop.click({ force: true });
-  await page.locator(".leaflet-popup .map-stop-choice").first().waitFor();
-  assert.ok(await page.locator(".leaflet-popup .map-stop-routes span").count() > 0);
+  const namedStop = page.locator(".map-stop-results button", { hasText: "Kyi Su" }).first();
+  await namedStop.waitFor();
+  assert.ok(await namedStop.locator("em").textContent());
   await button(page, "Selected route stops").click();
 });
 
@@ -420,13 +419,11 @@ test("origin and destination can be selected from the all-stops map", async (t) 
   await button(page, "Pick origin on map").click();
   await page.locator(".trip-stop-cluster").first().waitFor();
   await page.getByLabel("Find a stop on the map").fill("Kyi Su");
-  await page.locator('.trip-stop-cluster[title*="Kyi Su"]').first().click({ force: true });
-  await page.getByRole("button", { name: /Use as From · Kyi Su/ }).first().click();
+  await page.locator(".map-stop-results button", { hasText: "Kyi Su" }).first().click();
   assert.equal(await page.getByLabel("From", { exact: true }).inputValue(), "Kyi Su");
   await button(page, "Pick destination on map").click();
   await page.getByLabel("Find a stop on the map").fill("Warso");
-  await page.locator('.trip-stop-cluster[title*="Warso"]').first().click({ force: true });
-  await page.getByRole("button", { name: /Use as To · Warso/ }).first().click();
+  await page.locator(".map-stop-results button", { hasText: "Warso" }).first().click();
   assert.equal(await page.getByLabel("To", { exact: true }).inputValue(), "Warso");
   await button(page, "Find trips").click();
   await page.locator("button.snap-start").first().waitFor();
