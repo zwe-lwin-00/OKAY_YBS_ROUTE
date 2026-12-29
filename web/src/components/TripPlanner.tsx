@@ -51,12 +51,14 @@ export function TripPlanner() {
   const [showAllPlans, setShowAllPlans] = useState(false);
   const [formOpen, setFormOpen] = useState(true);
   const [mapOpen, setMapOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
   const [liveResult, setLiveResult] = useState<{ planId: string; arrival: LiveArrival | null } | null>(null);
   const [recent, setRecent] = useState<RecentTrip[]>([]);
   const [shareNote, setShareNote] = useState<string | null>(null);
   const qrDialog = useRef<HTMLDialogElement>(null);
   const qrTrigger = useRef<HTMLButtonElement>(null);
   const resultsHeading = useRef<HTMLParagraphElement>(null);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
   const [qrUrl, setQrUrl] = useState("");
   const pending = useRef<AbortController | null>(null);
   const startWithGps = useRef(searchParams.get("gps") === "1");
@@ -79,6 +81,7 @@ export function TripPlanner() {
     setSelectedPlanId(null);
     setShowAllPlans(false);
     setMapOpen(false);
+    setDetailOpen(false);
     setShareNote(null);
     if (window.location.search) window.history.replaceState(null, "", "/plan");
   }
@@ -118,13 +121,10 @@ export function TripPlanner() {
       sortedPlans.find((p) => p.id === selectedPlanId) ?? sortedPlans[0] ?? null
     );
   }, [sortedPlans, selectedPlanId]);
-  const visiblePlans = !sortedPlans || showAllPlans ? sortedPlans
-    : selectedPlan && sortedPlans.indexOf(selectedPlan) >= 3
-      ? [selectedPlan, ...sortedPlans.slice(0, 2)]
-      : sortedPlans.slice(0, 3);
+  const visiblePlans = !sortedPlans || showAllPlans ? sortedPlans : sortedPlans.slice(0, 3);
 
   useEffect(() => {
-    if (offline) return;
+    if (offline || !detailOpen) return;
     const ride = selectedPlan?.legs.find((leg) => leg.type === "ride");
     if (!ride) return;
     const controller = new AbortController();
@@ -147,7 +147,7 @@ export function TripPlanner() {
         if (!controller.signal.aborted) console.error("Live timing lookup failed", error);
       });
     return () => controller.abort();
-  }, [selectedPlan, offline]);
+  }, [selectedPlan, offline, detailOpen]);
   const liveArrival = liveResult && selectedPlan && liveResult.planId === selectedPlan.id
     ? liveResult.arrival : null;
 
@@ -285,10 +285,11 @@ export function TripPlanner() {
       window.setTimeout(() => resultsHeading.current?.focus(), 0);
       if (nextPlans.length) setFormOpen(false);
       const requested = !updateHistory && sort === sortMode ? selectedPlanId : null;
-      const match = requested && nextPlans.find((p) => p.id === requested);
+      const match = requested ? nextPlans.find((p) => p.id === requested) : undefined;
       if (requested && !match) setError(t("trip_unavailable"));
-      const preferred = (match || nextPlans[0])?.id ?? null;
+      const preferred = match?.id ?? null;
       setSelectedPlanId(preferred);
+      setDetailOpen(Boolean(match));
       if (from) {
         syncUrl(from, to, maxTransfers, sort, walk, preferred);
         if (updateHistory) {
@@ -349,13 +350,14 @@ export function TripPlanner() {
   function selectTrip(plan: TripPlan) {
     setError(null);
     setSelectedPlanId(plan.id);
+    setDetailOpen(true);
     window.setTimeout(() => {
-      document.querySelector<HTMLButtonElement>(`button[data-plan-id="${CSS.escape(plan.id)}"]`)?.focus();
+      detailHeading.current?.focus();
     }, 0);
     if (from && to) syncUrl(from, to, maxTransfers, sortMode, walkMeters, plan.id);
   }
 
-  const plan = selectedPlan;
+  const plan = detailOpen ? selectedPlan : null;
   const firstRide = plan?.legs.find((leg) => leg.type === "ride");
   const arrive = plan?.estimated_arrive_at
     ? formatClock(new Date(plan.estimated_arrive_at))
@@ -558,7 +560,7 @@ export function TripPlanner() {
         {error ? <p role="alert" className="mt-3 text-sm text-red-700">{error}</p> : null}
       </div>
 
-      {recent.length ? (
+      {recent.length && !sortedPlans ? (
         <div className="surface-quiet order-last min-w-0 p-4 lg:col-span-full">
           <p className="text-xs font-semibold uppercase tracking-wide text-ink-soft">
             {t("recent_trips")}
@@ -599,10 +601,10 @@ export function TripPlanner() {
               ? `${t("journey_results")} · ${sortedPlans.length}`
               : t(gps ? "gps_empty" : "empty_plans")}
           </p>
-          {sortedPlans.length > 0 && (
+          {sortedPlans.length > 0 && !detailOpen && (
             <div className="grid gap-2">
               {visiblePlans?.map((plan) => (
-                <button key={plan.id} data-plan-id={plan.id} type="button" aria-pressed={selectedPlan?.id === plan.id}
+                <button key={plan.id} data-plan-id={plan.id} type="button" aria-pressed={detailOpen && selectedPlan?.id === plan.id}
                   onClick={() => selectTrip(plan)}
                   className="snap-start w-full rounded-2xl border border-line bg-bg-elevated p-4 text-left text-sm shadow-[var(--shadow-sm)] aria-pressed:border-brand aria-pressed:bg-brand-soft">
                   <span className="flex flex-wrap items-center justify-between gap-2">
@@ -612,7 +614,7 @@ export function TripPlanner() {
                   <span className="mt-1 block text-xs text-ink-soft">
                     {plan.transfers ? t("changes", { n: plan.transfers }) : t("direct")} · {t("walking")} {formatDistance(plan.total_walk_meters)}
                   </span>
-                  <span className="mt-2 block text-xs font-bold text-brand">{t(selectedPlan?.id === plan.id ? "journey_selected" : "journey_choose")} →</span>
+                  <span className="mt-2 block text-xs font-bold text-brand">{t(detailOpen && selectedPlan?.id === plan.id ? "journey_selected" : "journey_choose")} →</span>
                 </button>
               ))}
               {sortedPlans.length > 3 && (
@@ -624,13 +626,28 @@ export function TripPlanner() {
             </div>
           )}
 
-          {plan && (
+          {!detailOpen && sortedPlans.length > 0 && (
+            <p className="rounded-2xl border border-line bg-brand-soft p-3 text-sm text-brand">
+              {t("journey_pick")}
+            </p>
+          )}
+          {detailOpen && plan && (
               <article
                 key={plan.id}
                 className="surface p-4"
               >
                 <div>
-                  <h2 className="mb-3 text-lg font-bold">{t("journey_details")}</h2>
+                  <button type="button" aria-label={t("journey_back")} onClick={() => {
+                    setDetailOpen(false);
+                    if (from && to) window.history.replaceState(null, "", buildShareUrl(
+                      from, to, maxTransfers, sortMode, walkMeters,
+                    ));
+                    window.setTimeout(() => resultsHeading.current?.focus(), 0);
+                  }}
+                    className="mb-3 min-h-11 text-sm font-bold text-brand">
+                    ← {t("journey_back")}
+                  </button>
+                  <h2 ref={detailHeading} tabIndex={-1} className="mb-3 text-lg font-bold">{t("journey_details")}</h2>
                   {liveArrival && firstRide && (
                     <p role="status" className="mb-3 rounded-xl bg-brand-soft p-3 text-sm font-bold text-brand">
                       {t("live_departure", {
@@ -710,7 +727,7 @@ export function TripPlanner() {
                             side: t(`lane_${leg.from_stop.lane ?? "unspecified"}`),
                           })}
                         </p>
-                        <details open className="mt-3 rounded-xl bg-bg-elevated p-3">
+                        <details className="mt-3 rounded-xl bg-bg-elevated p-3">
                           <summary className="font-bold text-brand">{t("journey_stops")} · {t("stop_total", { n: leg.stops.length })}</summary>
                           <ol className="mt-3 border-l-2 border-brand/30 pl-4">
                             {leg.stops.map((stop, stopIndex) => (
@@ -786,7 +803,7 @@ export function TripPlanner() {
                 </ol>
               </article>
           )}
-          {selectedPlan && !offline && (
+          {detailOpen && selectedPlan && !offline && (
             <details open={mapOpen} onToggle={(event) => setMapOpen(event.currentTarget.open)} className="surface overflow-hidden p-3">
               <summary className="min-h-11 content-center px-1 text-sm font-bold text-brand">{t("journey_map")}</summary>
               {mapOpen && <>

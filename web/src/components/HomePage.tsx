@@ -155,8 +155,10 @@ export function HomePage({
         </div>
 
         <div className="surface grid overflow-hidden px-1 sm:px-2 lg:grid-cols-2 lg:gap-x-5">
-          {featured.map((route) => (
-            <RouteRow key={route.slug} route={route} />
+          {featured.map((route, index) => (
+            <div key={route.slug} className={index >= 4 ? "mobile-secondary-route" : ""}>
+              <RouteRow route={route} />
+            </div>
           ))}
         </div>
 

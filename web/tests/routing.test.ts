@@ -124,6 +124,7 @@ test("routing rejects transfer walks that exceed the selected street-walk limit"
     };
     const result = await addWalkingRoutes([plan], 300);
     assert.deepEqual(result.plans, []);
+    assert.equal(result.routedLegs, 1);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalUrl === undefined) delete process.env.YBS_WALK_ROUTER_URL;

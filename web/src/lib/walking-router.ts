@@ -121,10 +121,12 @@ export async function addWalkingRoutes(
     }
     return routed;
   };
+  let routedLegs = 0;
   const enriched = await Promise.all(plans.map(async (plan) => {
     const legs = await Promise.all(plan.legs.map(async (leg) => {
       if (leg.type !== "walk") return leg;
       const routed = await prepare(leg);
+      if (routed.routing === "foot") routedLegs++;
       return routed;
     }));
     const tooFar = legs.some((leg) => leg.type === "walk" &&
@@ -138,8 +140,5 @@ export async function addWalkingRoutes(
     };
   }));
   const kept = enriched.filter((plan): plan is TripPlan => plan !== null);
-  const routedLegs = kept.reduce((count, plan) => count + plan.legs.filter(
-    (leg) => leg.type === "walk" && leg.routing === "foot",
-  ).length, 0);
   return { plans: kept, routedLegs };
 }

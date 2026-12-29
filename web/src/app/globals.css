@@ -188,6 +188,7 @@ html[lang=my] .mobile-nav a { font-size: clamp(10px, 2.7vw, .75rem); }
 .route-sheet > summary::-webkit-details-marker { display: none; }
 .route-sheet[open] > summary .chevron { transform: rotate(180deg); }
 @media (max-width: 1023px) {
+  .mobile-secondary-route { display: none; }
   html { scroll-padding-bottom: calc(6rem + env(safe-area-inset-bottom)); }
   .app-shell:has(.stop-options:focus-within, input[aria-controls]:focus) .mobile-nav { visibility: hidden; }
   .route-map .leaflet-bottom { bottom: 1.3rem; }
