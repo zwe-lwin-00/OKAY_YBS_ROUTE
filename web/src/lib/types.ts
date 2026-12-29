@@ -121,6 +121,10 @@ export type StopPlace = {
   ambiguity_hint?: string;
 };
 
+export type MapStop = StopPlace & {
+  routes: NearbyRoute[];
+};
+
 export type RideDirection = "outbound" | "inbound" | "one_way";
 
 export type LatLng = {

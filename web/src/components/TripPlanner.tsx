@@ -49,6 +49,7 @@ export function TripPlanner() {
   const [plans, setPlans] = useState<TripPlan[] | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [mapPicker, setMapPicker] = useState<"from" | "to" | null>(null);
   const [liveResult, setLiveResult] = useState<{ planId: string; arrival: LiveArrival | null } | null>(null);
   const [recent, setRecent] = useState<RecentTrip[]>([]);
   const [shareNote, setShareNote] = useState<string | null>(null);
@@ -77,6 +78,7 @@ export function TripPlanner() {
     setPlans(null);
     setSelectedPlanId(null);
     setDetailOpen(false);
+    setMapPicker(null);
     setShareNote(null);
     if (window.location.search) window.history.replaceState(null, "", "/plan");
   }
@@ -370,12 +372,13 @@ export function TripPlanner() {
         </details>
 
         <fieldset className="mt-5 space-y-4" disabled={loading || booting || locating}>
-          {!gps && <StopPicker
+          {!gps && <div><StopPicker
             label={t("origin")}
             placeholder={t("search_stops_ph")}
             value={from}
             onChange={changeOrigin}
-          />}
+          />{!offline && <button type="button" className="mt-2 min-h-10 text-sm font-bold text-brand"
+            onClick={() => setMapPicker("from")}>{t("pick_from_map")}</button>}</div>}
           {!gps && <div className="flex justify-center">
             <button type="button" onClick={swap}
               className="min-h-10 rounded-full border border-line bg-white px-4 text-sm font-semibold text-brand">
@@ -391,6 +394,20 @@ export function TripPlanner() {
               setTo(place);
             }}
           />
+          {!offline && <button type="button" className="min-h-10 text-left text-sm font-bold text-brand"
+            onClick={() => setMapPicker("to")}>{t("pick_to_map")}</button>}
+          {mapPicker && <div className="rounded-2xl border border-line p-2">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <strong className="text-sm">{t(mapPicker === "from" ? "map_pick_from" : "map_pick_to")}</strong>
+              <button type="button" className="btn-secondary" onClick={() => setMapPicker(null)}>{t("close")}</button>
+            </div>
+            <TripMap className="h-96 w-full" showLocation initialShowAllStops initialSelectionRole={mapPicker}
+              from={from} to={to} onSelectStop={(stop, role) => {
+                if (role === "from") changeOrigin(stop);
+                else { clearResult(); setTo(stop); }
+                setMapPicker(null);
+              }} />
+          </div>}
           <div className="rounded-2xl bg-brand/5 p-3">
             {gps && (
               <p className="mb-2 text-sm font-semibold text-brand">

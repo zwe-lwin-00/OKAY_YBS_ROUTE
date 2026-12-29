@@ -1,25 +1,58 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { TripPlan } from "@/lib/types";
+import type { MapStop, StopPlace, TripPlan } from "@/lib/types";
 import { collectTripPath } from "@/lib/trip-estimate";
 import { useLocale } from "@/lib/i18n";
+import { mapStops } from "@/lib/transit-engine";
+import { useOfflineIndex } from "./OfflineContext";
 
 type TripMapProps = {
-  plan: TripPlan;
+  plan?: TripPlan;
   className?: string;
   showLocation?: boolean;
+  from?: StopPlace | null;
+  to?: StopPlace | null;
+  onSelectStop?: (stop: StopPlace, role: "from" | "to") => void;
+  initialShowAllStops?: boolean;
+  initialSelectionRole?: "from" | "to";
 };
 
-export function TripMap({ plan, className = "", showLocation = false }: TripMapProps) {
+export function TripMap({ plan, className = "", showLocation = false, from, to, onSelectStop, initialShowAllStops = false, initialSelectionRole = "to" }: TripMapProps) {
   const { t } = useLocale();
+  const offline = useOfflineIndex();
   const [MapView, setMapView] = useState<React.ComponentType<
-    ReturnType<typeof collectTripPath> & { currentLocation?: [number, number] }
+    ReturnType<typeof collectTripPath> & {
+      currentLocation?: [number, number];
+      allStops: MapStop[];
+      from?: StopPlace | null;
+      to?: StopPlace | null;
+      onSelectStop?: (stop: StopPlace, role: "from" | "to") => void;
+      initialShowAllStops: boolean;
+      initialSelectionRole: "from" | "to";
+    }
   > | null>(null);
   const [currentLocation, setCurrentLocation] = useState<[number, number]>();
   const [locationReady, setLocationReady] = useState(false);
+  const [allStops, setAllStops] = useState<MapStop[]>([]);
 
-  const geometry = useMemo(() => collectTripPath(plan.legs), [plan.legs]);
+  const geometry = useMemo(() => collectTripPath(plan?.legs ?? []), [plan]);
+
+  useEffect(() => {
+    if (offline) return;
+    const controller = new AbortController();
+    fetch("/api/stops/map", { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Stop map failed (${response.status})`);
+        const data = await response.json() as { stops: MapStop[] };
+        if (!controller.signal.aborted) setAllStops(data.stops);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) console.error("Could not load map stops", error);
+      });
+    return () => controller.abort();
+  }, [offline]);
+  const availableStops = offline ? mapStops(offline) : allStops;
 
   useEffect(() => {
     if (!showLocation || !navigator.geolocation) return;
@@ -47,7 +80,7 @@ export function TripMap({ plan, className = "", showLocation = false }: TripMapP
     };
   }, []);
 
-  if (!geometry.ridePaths.length && !geometry.walks.length) {
+  if (!geometry.ridePaths.length && !geometry.walks.length && !allStops.length) {
     return (
       <div
         className={`grid place-items-center rounded-2xl border border-line bg-white/60 text-sm text-ink-soft ${className}`}
@@ -69,7 +102,9 @@ export function TripMap({ plan, className = "", showLocation = false }: TripMapP
 
   return (
     <div className={`overflow-hidden rounded-2xl border border-line ${className}`}>
-      <MapView {...geometry} currentLocation={currentLocation} />
+      <MapView {...geometry} currentLocation={currentLocation} allStops={availableStops}
+        from={from} to={to} onSelectStop={onSelectStop}
+        initialShowAllStops={initialShowAllStops} initialSelectionRole={initialSelectionRole} />
       {showLocation && <p className="sr-only" role="status">
         {t(locationReady ? "map_location_on" : "map_location_off")}
       </p>}

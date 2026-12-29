@@ -185,6 +185,14 @@ html[lang=my] .mobile-nav a { font-size: clamp(10px, 2.7vw, .75rem); }
 .trip-qr svg { width: 100%; height: auto; }
 .trip-stop-label { background: transparent; border: 0; }
 .trip-stop-point { display: grid !important; place-items: center; }
+.trip-stop-cluster {
+  display: grid !important; place-items: center; border-radius: 999px;
+  border: 3px solid white; color: white; background: #0c6b52;
+  font: 800 .8rem/1 sans-serif; box-shadow: 0 2px 7px #0005;
+}
+.map-stop-cluster-list { max-height: min(42vh, 18rem); width: min(18rem, 72vw); overflow: auto; }
+.map-stop-choice { padding: .65rem 0; border-bottom: 1px solid #0001; }
+.map-stop-choice:last-child { border-bottom: 0; }
 .trip-stop-dot {
   display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem;
   padding: 0 .2rem; border: 2px solid white; border-radius: 999px; color: white;
@@ -200,6 +208,25 @@ html[lang=my] .mobile-nav a { font-size: clamp(10px, 2.7vw, .75rem); }
   display: block; width: 1.35rem; height: 1.35rem; border: 3px solid white;
   border-radius: 999px; background: #168bff; box-shadow: 0 0 0 8px #168bff33, 0 2px 7px #0005;
 }
+.map-toolbox {
+  position: absolute; z-index: 1000; top: .75rem; left: 3.5rem; right: .75rem;
+  display: flex; flex-wrap: wrap; gap: .35rem; padding: .4rem; border-radius: .8rem;
+  background: #fffffff2; box-shadow: 0 3px 12px #0003;
+}
+.map-toolbox button {
+  min-height: 2rem; padding: .25rem .55rem; border-radius: .55rem;
+  color: #10241a; background: #e4f2ec; font-size: .7rem; font-weight: 700;
+}
+.map-toolbox input {
+  min-height: 2rem; min-width: 7rem; flex: 1; border-radius: .55rem;
+  border: 1px solid #0c6b5230; padding: .25rem .5rem; background: white;
+  color: #10241a; font-size: .75rem;
+}
+.map-toolbox button[aria-pressed=true] { color: white; background: #0c6b52; }
+.map-toolbox > span { align-self: center; padding: 0 .2rem; font-size: .7rem; font-weight: 600; color: #5a6f64; }
+.map-stop-routes { display: flex; flex-wrap: wrap; gap: .2rem; margin-top: .35rem; }
+.map-stop-routes span { padding: .15rem .3rem; border-radius: .3rem; color: white; background: #0c6b52; font-weight: 700; }
+.map-use-stop { margin-top: .5rem; min-height: 2.25rem; width: 100%; border-radius: .5rem; color: white; background: #0c6b52; font-weight: 700; }
 .route-sheet { isolation: isolate; }
 .route-sheet > summary { list-style: none; }
 .route-sheet > summary::-webkit-details-marker { display: none; }

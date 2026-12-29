@@ -9,6 +9,7 @@ import {
 } from "./trip-estimate";
 import type {
   LatLng,
+  MapStop,
   NearbyRoute,
   NearbyStop,
   PlanOptions,
@@ -731,4 +732,15 @@ export function getRoutesServingStop(
     stop: toStopPlace(place, index.nameCounts),
     routes,
   };
+}
+
+export function mapStops(index: TransitIndex, limit = 4000): MapStop[] {
+  return index.places
+    .slice()
+    .sort((a, b) => a.name_en.localeCompare(b.name_en) || a.latitude - b.latitude)
+    .slice(0, limit)
+    .map((place) => ({
+      ...toStopPlace(place, index.nameCounts),
+      routes: [...place.routes.values()],
+    }));
 }
