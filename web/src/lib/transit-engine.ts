@@ -15,6 +15,7 @@ import type {
   RideDirection,
   RideLeg,
   RouteData,
+  RouteSchedule,
   RouteSummary,
   ServingRoute,
   Stop,
@@ -45,6 +46,7 @@ type RouteSegment = {
   direction: RideDirection;
   direction_label: string;
   stops: IndexedStop[];
+  schedule?: RouteSchedule;
 };
 
 type PlaceAgg = {
@@ -72,7 +74,7 @@ export type TransitIndex = {
 
 export type TransitRoute = {
   summary: RouteSummary;
-  data: Pick<RouteData, "stops" | "direction_meta">;
+  data: Pick<RouteData, "stops" | "direction_meta" | "schedule">;
 };
 
 function isValidCoord(stop: Stop): boolean {
@@ -148,6 +150,7 @@ function splitIntoSegments(
   line_name: string,
   stops: IndexedStop[],
   meta: RouteData["direction_meta"],
+  schedule: RouteSchedule | undefined,
 ): RouteSegment[] {
   if (stops.length < 2) return [];
 
@@ -161,6 +164,7 @@ function splitIntoSegments(
         direction: "one_way",
         direction_label: meta?.one_way_label || directionLabel("one_way", line_name),
         stops,
+        schedule,
       },
     ];
   }
@@ -185,6 +189,7 @@ function splitIntoSegments(
       direction: "outbound",
       direction_label: meta?.outbound_label || directionLabel("outbound", line_name),
       stops: outbound,
+      schedule,
     });
   }
   if (inbound.length >= 2) {
@@ -196,6 +201,7 @@ function splitIntoSegments(
       direction: "inbound",
       direction_label: meta?.inbound_label || directionLabel("inbound", line_name),
       stops: inbound,
+      schedule,
     });
   }
   return segments;
@@ -244,6 +250,7 @@ export function buildIndex(routes: TransitRoute[]): TransitIndex {
         summary.line_name,
         indexedStops,
         data.direction_meta,
+        data.schedule,
       ),
     );
   }
@@ -325,6 +332,7 @@ function rideLeg(segment: RouteSegment, fromIdx: number, toIdx: number): RideLeg
     from_index: from.pos + 1,
     to_index: to.pos + 1,
     stop_count: toIdx - fromIdx,
+    schedule: segment.schedule,
     stops: slice.map(({ stop }) => ({
       index: stop.index,
       stop_name_en: stop.stop_name_en,
@@ -635,7 +643,8 @@ export function planTrips(
     }
   }
 
-  const ranked = sortPlans(plans.map(enrichPlanEstimates), options.sort ?? "balanced");
+  const now = new Date();
+  const ranked = sortPlans(plans.map((plan) => enrichPlanEstimates(plan, now)), options.sort ?? "balanced");
 
   const unique: TripPlan[] = [];
   const pairSeen = new Set<string>();

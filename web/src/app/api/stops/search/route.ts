@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { clampSearchLimit, rateLimit } from "@/lib/api-limits";
 import { searchStopMatches } from "@/lib/transit-index";
+import { transitErrorResponse } from "@/lib/api-errors";
 
 export async function GET(request: Request) {
   const limited = rateLimit(request, { key: "stops-search", limit: 90 });
@@ -14,9 +15,6 @@ export async function GET(request: Request) {
     const { stops, route_slugs } = await searchStopMatches(q, limit);
     return NextResponse.json({ count: stops.length, stops, route_slugs, meta: { limit } });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Stop search failed", detail: String(error) },
-      { status: 500 },
-    );
+    return transitErrorResponse(error, "Stop search failed");
   }
 }

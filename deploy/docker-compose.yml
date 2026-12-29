@@ -16,6 +16,9 @@ services:
       # Explicit opt-in for /admin UI on public servers (APIs still token-gated).
       - ADMIN_UI_ENABLED=${ADMIN_UI_ENABLED:-false}
       - YBS_DATA_ROOT=/repo
+      - YBS_WALK_ROUTER_URL=${YBS_WALK_ROUTER_URL:-https://valhalla1.openstreetmap.de}
+      - YBS_LIVE_ETA_URL=${YBS_LIVE_ETA_URL:-}
+      - YBS_LIVE_ETA_TOKEN=${YBS_LIVE_ETA_TOKEN:-}
     volumes:
       # Host repo data (ybs_*.json + api/) — survives container recreate
       - /opt/okayselling:/repo

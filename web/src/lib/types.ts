@@ -45,10 +45,21 @@ export type RouteSchedule = {
   first_departure?: string | null;
   last_departure?: string | null;
   headway_minutes?: number | null;
+  departures?: string[];
   days?: string[];
   notes?: string;
   source?: string;
   updated_at?: string;
+};
+
+export type LiveArrival = {
+  route_slug?: string;
+  bus_line?: string;
+  stop_id: string;
+  arrival_at?: string;
+  wait_minutes?: number;
+  confidence?: "low" | "medium";
+  source?: string;
 };
 
 export type RouteData = {
@@ -129,6 +140,7 @@ export type RideLeg = {
   from_index: number;
   to_index: number;
   stop_count: number;
+  schedule?: RouteSchedule;
   /** Stops in travel order, including boarding and alighting. */
   stops: Pick<Stop, "index" | "stop_name_en" | "stop_name_mm" | "road">[];
   /** Ordered coordinates along this ride for map drawing. */
@@ -141,6 +153,10 @@ export type WalkLeg = {
   to_stop: Stop;
   distance_meters: number;
   reason?: "transfer" | "cross_to_lane" | "destination" | "access";
+  path?: LatLng[];
+  duration_seconds?: number;
+  routing?: "straight_line" | "foot";
+  instructions?: string[];
 };
 
 export type TripLeg = RideLeg | WalkLeg;
@@ -157,9 +173,10 @@ export type TripPlan = {
   estimated_minutes?: number;
   ride_minutes?: number;
   walk_minutes?: number;
+  wait_minutes?: number;
   /** ISO timestamp if planned departing now (static). */
   estimated_arrive_at?: string;
-  eta_source?: "static_estimate" | "live";
+  eta_source?: "static_estimate" | "schedule" | "live";
 };
 
 export type SortMode = "balanced" | "fewer_walks" | "fewer_hops";

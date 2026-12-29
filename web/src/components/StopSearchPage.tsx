@@ -11,6 +11,7 @@ import { StopPicker } from "./StopPicker";
 import { RouteBadge } from "./RouteBadge";
 import { getRoutesServingStop } from "@/lib/transit-engine";
 import { resolveStop, useOfflineIndex } from "./OfflineContext";
+import { ReportIssue } from "./ReportIssue";
 
 export function StopSearchPage({ initialStopId }: { initialStopId?: string }) {
   return <StopSearch key={initialStopId} initialStopId={initialStopId} />;
@@ -118,6 +119,7 @@ function StopSearch({ initialStopId }: { initialStopId?: string }) {
             </div>
             <div className="flex flex-wrap gap-2">
               <FavoriteStopButton stop={stop} />
+              <ReportIssue stopId={stop.short_id ?? stop.id} />
               <Link
                       href={`/plan?from=${encodeURIComponent(stop.short_id || stop.id)}`}
                 className="inline-flex min-h-10 items-center rounded-full border border-line bg-white px-3 text-xs font-bold text-ink-soft"

@@ -1,20 +1,46 @@
 import { getRouteBySlug, getRouteSummaries } from "./data";
 import * as engine from "./transit-engine";
 import type { LatLng, PlanOptions } from "./types";
+import { addWalkingRoutes } from "./walking-router";
+import { sortPlans } from "./trip-estimate";
 
-export async function loadTransitRoutes(requireComplete = false) {
+export class TransitDataError extends Error {
+  readonly code = "TRANSIT_DATA_UNAVAILABLE";
+
+  constructor(readonly missingSlugs: string[]) {
+    super(`Transit dataset is incomplete; missing routes: ${missingSlugs.join(", ")}`);
+    this.name = "TransitDataError";
+  }
+}
+
+export function assertCompleteTransitRoutes(
+  expected: readonly { slug: string }[],
+  routes: readonly engine.TransitRoute[],
+) {
+  const expectedSlugs = expected.map(({ slug }) => slug);
+  const loadedSlugs = new Set(routes.map(({ summary }) => summary.slug));
+  const missingSlugs = expectedSlugs.filter((slug) => !loadedSlugs.has(slug));
+  const duplicates = expectedSlugs.filter((slug, index) => expectedSlugs.indexOf(slug) !== index);
+  if (missingSlugs.length || duplicates.length || routes.length !== expectedSlugs.length) {
+    throw new TransitDataError([...new Set([...missingSlugs, ...duplicates])]);
+  }
+}
+
+export async function loadTransitRoutes() {
   const summaries = await getRouteSummaries();
   const routes: engine.TransitRoute[] = [];
   for (const summary of summaries) {
     const loaded = await getRouteBySlug(summary.slug);
     if (!loaded || !loaded.data.stops?.length) {
-      if (requireComplete) throw new Error(`Missing route ${summary.slug}`);
       continue;
     }
-    const { stops, direction_meta } = loaded.data;
-    routes.push({ summary, data: { stops, direction_meta } });
+    const { stops, direction_meta, schedule } = loaded.data;
+    routes.push({ summary, data: { stops, direction_meta, schedule } });
   }
-  if (!routes.length) throw new Error("No transit routes available");
+  if (!routes.length) {
+    throw new TransitDataError(summaries.map(({ slug }) => slug));
+  }
+  assertCompleteTransitRoutes(summaries, routes);
   return routes;
 }
 
@@ -48,7 +74,16 @@ export async function searchStopPlaces(query: string, limit = 12) {
 }
 
 export async function planTrips(origin: string | LatLng, to: string, options?: 0 | 1 | 2 | 3 | PlanOptions, limit?: number) {
-  return engine.planTrips(await getTransitIndex(), origin, to, options, limit);
+  const result = engine.planTrips(await getTransitIndex(), origin, to, options, limit);
+  if (!result) return result;
+  const normalized = typeof options === "object" ? options : undefined;
+  const walking = await addWalkingRoutes(result.plans,
+    normalized?.walkTransferMeters ?? 130);
+  return {
+    ...result,
+    plans: sortPlans(walking.plans, normalized?.sort ?? "balanced"),
+    meta: { routed_walk_legs: walking.routedLegs },
+  };
 }
 
 export async function getPlaceById(id: string) {

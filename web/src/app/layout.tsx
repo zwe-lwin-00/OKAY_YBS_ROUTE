@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Figtree, Noto_Sans_Myanmar, Syne } from "next/font/google";
 import { Providers } from "@/components/Providers";
+import { connection } from "next/server";
+import { cookies } from "next/headers";
 import "./globals.css";
 
 const syne = Syne({
@@ -46,14 +48,16 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  await connection();
+  const initialLocale = (await cookies()).get("ybs-finder-locale")?.value === "mm" ? "mm" : "en";
   return (
     <html
-      lang="en"
+      lang={initialLocale === "mm" ? "my" : "en"}
       className={`${syne.variable} ${figtree.variable} ${notoMm.variable} h-full antialiased`}
     >
       <body className="min-h-full font-sans text-ink">
-        <Providers>{children}</Providers>
+        <Providers initialLocale={initialLocale}>{children}</Providers>
       </body>
     </html>
   );

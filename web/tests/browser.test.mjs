@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { chromium } from "playwright-core";
+import AxeBuilder from "@axe-core/playwright";
 
 const token = randomUUID();
 const direct = "/plan?from=p_lr4rhu&to=p_qy94ij&xfer=0";
@@ -22,7 +23,7 @@ before(async () => {
     if (/^ybs_.*_data\.json$/.test(file)) await copyFile(join("..", file), join(root, file));
   }
   server = spawn(process.execPath, ["node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", "0"], {
-    env: { ...process.env, YBS_DATA_ROOT: root, ADMIN_UI_ENABLED: "true", ADMIN_TOKEN: token, NEXT_TELEMETRY_DISABLED: "1" },
+    env: { ...process.env, YBS_DATA_ROOT: root, YBS_WALK_ROUTER_URL: "", ADMIN_UI_ENABLED: "true", ADMIN_TOKEN: token, NEXT_TELEMETRY_DISABLED: "1" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   await new Promise((resolve, reject) => {
@@ -60,7 +61,7 @@ async function open(t) {
   });
   const errors = [];
   context.setDefaultTimeout(10000);
-  context.on("page", (page) => page.on("pageerror", (error) => errors.push(error.message)));
+  context.on("page", (page) => page.on("pageerror", (error) => errors.push(`${page.url()} · ${error.message}`)));
   await context.route("https://*.tile.openstreetmap.org/**", (route) => route.abort());
   t.after(async () => {
     await context.close();
@@ -78,11 +79,214 @@ test("ETA follows the selected alternative; invalid selections and GPS inputs fa
   assert.equal(result.plan_id, last.id);
   assert.equal(result.eta.estimated_minutes, last.estimated_minutes);
   assert.equal((await fetch(eta + "missing")).status, 404);
+  const timing = await fetch(`${baseURL}/api/eta?stopId=p_lr4rhu`);
+  assert.equal(timing.status, 503);
+  assert.deepEqual(await timing.json(), {
+    error: "Live transit timing is not configured",
+    code: "TIMING_UNAVAILABLE",
+  });
   assert.equal((await fetch(`${baseURL}/api/nearby?lng=96`)).status, 400);
   const response = await fetch(`${baseURL}/api/plan?to=p_qy94ij`, {
     method: "POST", body: JSON.stringify({ latitude: 91, longitude: 96 }),
   });
   assert.equal(response.status, 400);
+});
+
+test("public pages and APIs ship consistent browser security headers", async () => {
+  for (const path of ["/", "/plan", "/offline", "/sw.js", "/api/routes"]) {
+    const response = await fetch(`${baseURL}${path}`);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get("content-security-policy"), /default-src 'self'/, path);
+    assert.match(response.headers.get("content-security-policy"), /'nonce-[^']+' 'strict-dynamic'/, path);
+    assert.doesNotMatch(response.headers.get("content-security-policy"), /script-src[^;]*unsafe-inline/, path);
+    assert.match(response.headers.get("content-security-policy"), /frame-ancestors 'none'/, path);
+    assert.match(response.headers.get("content-security-policy"), /openstreetmap\.org/, path);
+    assert.equal(response.headers.get("x-frame-options"), "DENY", path);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff", path);
+    assert.equal(response.headers.get("referrer-policy"), "strict-origin-when-cross-origin", path);
+    assert.equal(response.headers.get("strict-transport-security"), "max-age=63072000; includeSubDomains", path);
+    assert.equal(response.headers.get("permissions-policy"), "camera=(), microphone=(), payment=(), geolocation=(self)", path);
+    assert.equal(response.headers.get("cross-origin-opener-policy"), "same-origin", path);
+  }
+});
+
+test("primary pages pass WCAG 2.2 AA automated accessibility checks", async (t) => {
+  const page = await open(t);
+  for (const path of ["/", "/plan?from=p_lr4rhu&to=p_qy94ij&xfer=0", "/routes", "/stops?id=p_lr4rhu"]) {
+    await page.goto(path);
+    if (path.startsWith("/plan")) await page.locator("article").waitFor();
+    const results = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+      .analyze();
+    assert.deepEqual(results.violations.map((violation) => ({
+      id: violation.id, impact: violation.impact, nodes: violation.nodes.map((node) => node.target),
+    })), [], path);
+  }
+  await page.goto("/routes/100");
+  await button(page, "Report incorrect data").click();
+  let dialogAudit = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  assert.deepEqual(dialogAudit.violations.map((violation) => violation.id), [], "report dialog");
+  await button(page, "Close").click();
+  await page.goto(direct);
+  await page.locator("article").waitFor();
+  await page.getByText("Edit trip", { exact: false }).click();
+  await button(page, "Trip QR code").click();
+  dialogAudit = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  assert.deepEqual(dialogAudit.violations.map((violation) => violation.id), [], "QR dialog");
+});
+
+test("keyboard users can skip, select a stop and keep focus after trip selection", async (t) => {
+  const page = await open(t);
+  await page.goto("/");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Skip to main content");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "main-content");
+  const from = page.getByLabel("From", { exact: true });
+  await from.fill("Kyi Su");
+  await page.locator('[role="option"]').first().waitFor();
+  await from.press("ArrowDown");
+  await from.press("Enter");
+  assert.equal(await from.inputValue(), "Kyi Su");
+  const to = page.getByLabel("To", { exact: true });
+  await to.fill("Warso");
+  await page.locator('[role="option"]').first().waitFor();
+  await to.press("ArrowDown");
+  await to.press("Enter");
+  await page.getByRole("link", { name: /Find trips/ }).click();
+  await page.locator("article").waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent?.includes("Buses and journeys"));
+  const selection = page.locator("button.snap-start").nth(1);
+  const selectionId = await selection.getAttribute("data-plan-id");
+  await selection.click();
+  await page.waitForFunction((id) => document.querySelector(`button[data-plan-id="${id}"]`)
+    ?.getAttribute("aria-pressed") === "true", selectionId);
+  await page.waitForFunction((id) => document.activeElement?.getAttribute("data-plan-id") === id, selectionId);
+  assert.equal(await selection.getAttribute("aria-pressed"), "true");
+});
+
+test("security policy still permits planner maps, QR, fonts and offline worker", async (t) => {
+  const page = await open(t);
+  const violations = [];
+  page.on("console", (message) => {
+    if (/Content Security Policy/i.test(message.text())) {
+      violations.push(message.text());
+    }
+  });
+  await page.goto(direct);
+  await page.locator("article").waitFor();
+  assert.ok(await page.locator("script[nonce]").count() > 0);
+  await page.getByText("Show trip map", { exact: true }).click();
+  await page.locator(".leaflet-container").waitFor();
+  await page.getByText("Edit trip", { exact: false }).click();
+  await button(page, "Trip QR code").click();
+  await page.locator("dialog svg").waitFor();
+  assert.deepEqual(violations, []);
+  const worker = await page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.register("/sw.js");
+    return Boolean(registration);
+  });
+  assert.equal(worker, true);
+});
+
+test("users can report a route and admins can review it without exposing reports publicly", async (t) => {
+  const page = await open(t);
+  await page.goto("/routes/100");
+  await button(page, "Report incorrect data").click();
+  await page.getByLabel("What is incorrect?").selectOption("wrong_direction");
+  await page.getByLabel("What should be checked?").fill("Inbound direction appears to stop at the wrong curb.");
+  await button(page, "Send report").click();
+  await page.getByText("Thank you. The route team can review this report.").waitFor();
+  await button(page, "Close").click();
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Report incorrect data");
+  await page.goto("/stops?id=p_lr4rhu");
+  await button(page, "Report incorrect data").click();
+  await page.getByLabel("What is incorrect?").selectOption("wrong_location");
+  await page.getByLabel("What should be checked?").fill("The pin is on the other side of the road.");
+  await button(page, "Send report").click();
+  await page.getByText("Thank you. The route team can review this report.").waitFor();
+  await button(page, "Close").click();
+  assert.equal((await fetch(`${baseURL}/api/admin/reports`)).status, 401);
+  const headers = { "x-admin-token": token };
+  const listing = await fetch(`${baseURL}/api/admin/reports`, { headers });
+  assert.equal(listing.status, 200);
+  const { reports } = await listing.json();
+  const report = reports.find((item) => item.route_slug === "100" &&
+    item.detail === "Inbound direction appears to stop at the wrong curb.");
+  assert.ok(report);
+  assert.equal(report.status, "open");
+  assert.equal(Object.hasOwn(report, "ip"), false);
+  const review = await fetch(`${baseURL}/api/admin/reports/${report.id}`, {
+    method: "PATCH", headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "reviewed" }),
+  });
+  assert.equal(review.status, 200);
+  assert.equal((await review.json()).report.status, "reviewed");
+  assert.ok(reports.some((item) => item.stop_id === "p_lr4rhu"));
+  const invalid = await fetch(`${baseURL}/api/reports`, {
+    method: "POST", body: JSON.stringify({
+      route_slug: "missing-route", category: "missing_route", detail: "This route is missing.",
+    }),
+  });
+  assert.equal(invalid.status, 400);
+  for (let index = 0; index < 2; index++) {
+    const honeypot = await fetch(`${baseURL}/api/reports`, {
+      method: "POST", body: JSON.stringify({
+        route_slug: "100", category: "other", detail: "Automated spam guard check.", website: "filled",
+      }),
+    });
+    assert.equal(honeypot.status, 400);
+  }
+  const limited = await fetch(`${baseURL}/api/reports`, {
+    method: "POST", body: JSON.stringify({
+      route_slug: "100", category: "other", detail: "Rate limit check request.",
+    }),
+  });
+  assert.equal(limited.status, 429);
+});
+
+test("all transit APIs fail closed and recover when a catalog route file is missing", async () => {
+  const file = join(root, "ybs_100_data.json");
+  const missing = `${file}.missing`;
+  const headers = { "x-admin-token": token };
+  const reload = async () => {
+    const response = await fetch(`${baseURL}/api/admin/reload`, { method: "POST", headers });
+    assert.equal(response.status, 200);
+  };
+  await rename(file, missing);
+  try {
+    await reload();
+    const requests = [
+      `${baseURL}/api/routes`,
+      `${baseURL}/api/plan?from=p_lr4rhu&to=p_qy94ij&xfer=0`,
+      `${baseURL}/api/eta?from=p_lr4rhu&to=p_qy94ij`,
+      `${baseURL}/api/stops/search?q=Kyi%20Su`,
+      `${baseURL}/api/stops/by-id?id=p_lr4rhu`,
+      `${baseURL}/api/stops/routes?id=p_lr4rhu`,
+      `${baseURL}/api/nearby?lat=16.876&lng=96.28`,
+      `${baseURL}/api/offline`,
+    ];
+    for (const url of requests) {
+      const response = await fetch(url);
+      assert.equal(response.status, 503, url);
+      assert.equal(response.headers.get("cache-control"), "no-store", url);
+      assert.equal(response.headers.get("retry-after"), "30", url);
+      assert.deepEqual(await response.json(), {
+        error: "Transit route data is temporarily unavailable",
+        code: "TRANSIT_DATA_UNAVAILABLE",
+      }, url);
+    }
+  } finally {
+    await rename(missing, file);
+    await reload();
+  }
+  const recovered = await fetch(`${baseURL}/api/plan?from=p_lr4rhu&to=p_qy94ij&xfer=0`);
+  assert.equal(recovered.status, 200);
+  assert.ok((await recovered.json()).plans.length);
 });
 
 test("Myanmar search, responsive layout, direction filters and cross-tab favorites", async (t) => {
@@ -91,7 +295,7 @@ test("Myanmar search, responsive layout, direction filters and cross-tab favorit
   await saved.goto("/favorites");
   await page.goto("/");
   await button(page, "Dark mode").click();
-  await button(page, "Larger text").click();
+  await button(page, "Larger text A+").click();
   await button(page, "မြန်").click();
   await page.reload();
   await page.locator("html.night.large-type[lang=my]").waitFor();
@@ -123,6 +327,7 @@ test("shared trip, QR, preference changes and a superseded selection", async (t)
   await button(page, "Trip QR code").click();
   await page.locator("dialog svg").waitFor();
   await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Trip QR code");
   await page.reload();
   await page.locator('article a[href="/routes/134"]').waitFor();
   await page.getByText("Edit trip", { exact: false }).click();
@@ -140,10 +345,15 @@ test("home search shows bus alternatives and ordered stops for the selected ride
   await page.goto("/");
   await page.getByLabel("From", { exact: true }).fill("Kyi Su");
   await page.locator(".stop-options button").first().click();
+  assert.equal(await page.getByLabel("From", { exact: true }).inputValue(), "Kyi Su");
   await page.getByLabel("To", { exact: true }).fill("Warso");
   await page.locator(".stop-options button").first().click();
+  assert.equal(await page.getByLabel("To", { exact: true }).inputValue(), "Warso");
+  const link = page.getByRole("link", { name: /Find trips/ });
+  await link.waitFor();
+  assert.match(await link.getAttribute("href"), /from=/);
   const result = page.waitForResponse("**/api/plan?*");
-  await page.getByRole("link", { name: /Find trips/ }).click();
+  await link.click();
   const data = await (await result).json();
   await page.getByText("Buses and journeys", { exact: false }).waitFor();
   const selected = data.plans[0];
@@ -284,6 +494,7 @@ test("no-results guidance leaves options editable to find a transfer", async (t)
   await button(page, "Find trips").click();
   await page.locator("article").waitFor();
   assert.deepEqual(await page.locator('article a[href^="/routes/"]').allTextContents(), ["Line 41", "Line 143"]);
+  await page.getByText("Straight-line estimate · no footpath data", { exact: true }).first().waitFor();
 });
 
 test("choosing a recent trip reopens the editor after results", async (t) => {
@@ -392,7 +603,9 @@ test("malformed saved items do not break favorites or trip planning", async (t) 
     await page.goto("/favorites");
     await button(page, "မြန်").click();
     await page.locator("html[lang=my]").waitFor();
+    assert.equal((await page.context().cookies()).find((cookie) => cookie.name === "ybs-finder-locale")?.value, "mm");
     await page.goto(direct);
+    await page.locator('html[lang=my]').waitFor();
     await page.locator("article").waitFor();
 });
 
@@ -404,6 +617,8 @@ test("storage unavailable: the home screen works and a failed save is visible", 
   await page.goto("/");
   await button(page, "မြန်").click();
   await page.locator("html[lang=my]").waitFor();
+  await button(page, "EN").click();
+  await page.locator("html[lang=en]").waitFor();
   await page.goto("/routes/70");
   await button(page, "Save").click();
   await page.getByText("Could not save on this device.").waitFor();
@@ -415,6 +630,19 @@ test("cold offline startup, transfer, nearby and private GPS planning without AP
   await page.goto("/offline");
   await button(page, "Download routes").click();
   await page.getByText(/routes · Saved/).waitFor();
+  const firstKeys = await page.evaluate(async () => (await caches.open("ybs-offline-v1")).keys()
+    .then((keys) => keys.map((request) => request.url)));
+  assert.ok(firstKeys.some((url) => url.endsWith("/offline-assets.json")));
+  await page.evaluate(async () => {
+    const cache = await caches.open("ybs-offline-v1");
+    await cache.put("/_next/static/obsolete/chunk.js", new Response("obsolete"));
+  });
+  await page.locator("main summary").first().click();
+  await button(page, "Update routes").click();
+  await page.getByText(/Removed 1 obsolete offline assets/).waitFor();
+  const afterKeys = await page.evaluate(async () => (await caches.open("ybs-offline-v1")).keys()
+    .then((keys) => keys.map((request) => request.url)));
+  assert.equal(afterKeys.some((url) => url.endsWith("/_next/static/obsolete/chunk.js")), false);
   const context = page.context();
   const cdp = await context.newCDPSession(page);
   await cdp.send("Network.clearBrowserCache");
@@ -469,6 +697,16 @@ test("admin save updates the public index and offline copy without accepting a s
   await page.getByLabel("Admin token").fill(token);
   await button(page, "Unlock").click();
   await page.locator("aside button").filter({ hasText: /^100/ }).first().click();
+  await page.getByText(/Data reports · \d+/).click();
+  await page.getByLabel("Filter reports").selectOption("all");
+  await page.getByText("Inbound direction appears to stop at the wrong curb.").waitFor();
+  const reportCard = page.locator("article").filter({
+    hasText: "Inbound direction appears to stop at the wrong curb.",
+  });
+  await reportCard.getByLabel("Review status").selectOption("resolved");
+  await page.waitForFunction(() => [...document.querySelectorAll("article")].some((card) =>
+    card.textContent?.includes("Inbound direction appears to stop at the wrong curb.") &&
+    card.querySelector("select")?.value === "resolved"));
   await page.getByLabel("Latitude", { exact: true }).fill("91");
   await page.getByText(/Stop #1 latitude/).waitFor();
   assert.ok(await button(page, "Review changes").isDisabled());
@@ -493,6 +731,7 @@ test("admin save updates the public index and offline copy without accepting a s
   await page.context().setOffline(true);
   await page.goto("/routes/100");
   await page.locator(".route-sheet").getByText("Test Terminal", { exact: true }).waitFor();
+  assert.equal(await button(page, "Report incorrect data").count(), 0);
   await page.locator("main summary").first().click();
   await button(page, "Update routes").click();
   await page.getByText(/Could not load offline data/).waitFor();

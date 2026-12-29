@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import type { LatLng, RecentTrip, StopPlace, TripPlan } from "@/lib/types";
+import type { LatLng, LiveArrival, RecentTrip, StopPlace, TripPlan } from "@/lib/types";
+import { buildPlaceIds } from "@/lib/stop-id";
 import { formatClock } from "@/lib/eta";
 import { AT_DESTINATION_METERS, formatDistance, haversineMeters, requestLocation } from "@/lib/geo";
 import { loadRecentTrips, saveRecentTrip } from "@/lib/recent-trips";
@@ -50,9 +51,12 @@ export function TripPlanner() {
   const [showAllPlans, setShowAllPlans] = useState(false);
   const [formOpen, setFormOpen] = useState(true);
   const [mapOpen, setMapOpen] = useState(false);
+  const [liveResult, setLiveResult] = useState<{ planId: string; arrival: LiveArrival | null } | null>(null);
   const [recent, setRecent] = useState<RecentTrip[]>([]);
   const [shareNote, setShareNote] = useState<string | null>(null);
   const qrDialog = useRef<HTMLDialogElement>(null);
+  const qrTrigger = useRef<HTMLButtonElement>(null);
+  const resultsHeading = useRef<HTMLParagraphElement>(null);
   const [qrUrl, setQrUrl] = useState("");
   const pending = useRef<AbortController | null>(null);
   const startWithGps = useRef(searchParams.get("gps") === "1");
@@ -118,6 +122,34 @@ export function TripPlanner() {
     : selectedPlan && sortedPlans.indexOf(selectedPlan) >= 3
       ? [selectedPlan, ...sortedPlans.slice(0, 2)]
       : sortedPlans.slice(0, 3);
+
+  useEffect(() => {
+    if (offline) return;
+    const ride = selectedPlan?.legs.find((leg) => leg.type === "ride");
+    if (!ride) return;
+    const controller = new AbortController();
+    const stopId = buildPlaceIds(ride.from_stop.stop_name_en, ride.from_stop.latitude, ride.from_stop.longitude).short_id;
+    void fetch(`/api/eta?stopId=${encodeURIComponent(stopId)}`, { signal: controller.signal, cache: "no-store" })
+      .then(async (response) => {
+        if (response.status === 503) return null;
+        if (!response.ok) throw new Error(`Live timing failed (${response.status})`);
+        const data = await response.json() as { source: string; etas: LiveArrival[] };
+        const matches = data.etas.filter((item) => item.bus_line === ride.bus_line ||
+          item.route_slug === ride.slug);
+        return matches[0] ?? null;
+      })
+      .then((arrival) => {
+        if (!controller.signal.aborted && selectedPlan) {
+          setLiveResult({ planId: selectedPlan.id, arrival });
+        }
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) console.error("Live timing lookup failed", error);
+      });
+    return () => controller.abort();
+  }, [selectedPlan, offline]);
+  const liveArrival = liveResult && selectedPlan && liveResult.planId === selectedPlan.id
+    ? liveResult.arrival : null;
 
   // Restore from URL deep link
   useEffect(() => {
@@ -250,6 +282,7 @@ export function TripPlanner() {
       }
       if (signal.aborted || window.location.pathname !== "/plan") return;
       setPlans(nextPlans);
+      window.setTimeout(() => resultsHeading.current?.focus(), 0);
       if (nextPlans.length) setFormOpen(false);
       const requested = !updateHistory && sort === sortMode ? selectedPlanId : null;
       const match = requested && nextPlans.find((p) => p.id === requested);
@@ -316,10 +349,14 @@ export function TripPlanner() {
   function selectTrip(plan: TripPlan) {
     setError(null);
     setSelectedPlanId(plan.id);
+    window.setTimeout(() => {
+      document.querySelector<HTMLButtonElement>(`button[data-plan-id="${CSS.escape(plan.id)}"]`)?.focus();
+    }, 0);
     if (from && to) syncUrl(from, to, maxTransfers, sortMode, walkMeters, plan.id);
   }
 
   const plan = selectedPlan;
+  const firstRide = plan?.legs.find((leg) => leg.type === "ride");
   const arrive = plan?.estimated_arrive_at
     ? formatClock(new Date(plan.estimated_arrive_at))
     : null;
@@ -493,18 +530,22 @@ export function TripPlanner() {
           </button>}
           {from && to && !gps && selectedPlan && (
             <>
-              <button type="button" className="btn-secondary" disabled={locating}
+              <button ref={qrTrigger} type="button" className="btn-secondary" disabled={locating}
                 aria-label={t("qr_trip")}
                 onClick={() => {
                   const path = buildShareUrl(from, to, maxTransfers, sortMode, walkMeters, selectedPlan.id);
                   setQrUrl(new URL(path, window.location.origin).href);
                   qrDialog.current?.showModal();
                 }}>QR</button>
-              <dialog className="surface trip-qr" ref={qrDialog} aria-label={t("qr_trip")}>
+              <dialog className="surface trip-qr" ref={qrDialog} aria-label={t("qr_trip")}
+                onClose={() => qrTrigger.current?.focus()}>
                 <h2 className="text-lg font-bold">{t("qr_trip")}</h2>
                 <p className="my-3 text-sm">{from.name_en} → {to.name_en}</p>
                 {qrUrl && <QRCodeSVG value={qrUrl} marginSize={4} size={300} title={t("qr_trip")} />}
-                <button className="btn-primary mt-3 w-full" onClick={() => qrDialog.current?.close()}>{t("close")}</button>
+                <button className="btn-primary mt-3 w-full" onClick={() => {
+                  qrDialog.current?.close();
+                  qrTrigger.current?.focus();
+                }}>{t("close")}</button>
               </dialog>
             </>
           )}
@@ -553,7 +594,7 @@ export function TripPlanner() {
 
       {sortedPlans ? (
         <div className="min-w-0 space-y-3" aria-live="polite">
-          <p className="font-display text-lg font-bold">
+          <p ref={resultsHeading} tabIndex={-1} className="font-display text-lg font-bold">
             {sortedPlans.length
               ? `${t("journey_results")} · ${sortedPlans.length}`
               : t(gps ? "gps_empty" : "empty_plans")}
@@ -561,7 +602,7 @@ export function TripPlanner() {
           {sortedPlans.length > 0 && (
             <div className="grid gap-2">
               {visiblePlans?.map((plan) => (
-                <button key={plan.id} type="button" aria-pressed={selectedPlan?.id === plan.id}
+                <button key={plan.id} data-plan-id={plan.id} type="button" aria-pressed={selectedPlan?.id === plan.id}
                   onClick={() => selectTrip(plan)}
                   className="snap-start w-full rounded-2xl border border-line bg-bg-elevated p-4 text-left text-sm shadow-[var(--shadow-sm)] aria-pressed:border-brand aria-pressed:bg-brand-soft">
                   <span className="flex flex-wrap items-center justify-between gap-2">
@@ -590,6 +631,15 @@ export function TripPlanner() {
               >
                 <div>
                   <h2 className="mb-3 text-lg font-bold">{t("journey_details")}</h2>
+                  {liveArrival && firstRide && (
+                    <p role="status" className="mb-3 rounded-xl bg-brand-soft p-3 text-sm font-bold text-brand">
+                      {t("live_departure", {
+                        line: firstRide.bus_line,
+                        minutes: liveArrival.wait_minutes ??
+                          Math.max(1, Math.ceil((new Date(liveArrival.arrival_at ?? 0).getTime() - Date.now()) / 60_000)),
+                      })}
+                    </p>
+                  )}
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-brand px-2.5 py-1 text-xs font-bold text-white">
                       {plan.transfers === 0
@@ -620,7 +670,8 @@ export function TripPlanner() {
                       ? ` · walk ~${plan.walk_minutes}m`
                       : ""}
                     {" · "}
-                    {t("plan_eta_badge")}
+                    {t(plan.eta_source === "schedule" ? "schedule_eta_badge" : "plan_eta_badge")}
+                    {plan.wait_minutes ? ` · ${t("schedule_wait", { minutes: plan.wait_minutes })}` : ""}
                   </p>
                 </div>
 
@@ -694,6 +745,15 @@ export function TripPlanner() {
                           { distance: formatDistance(leg.distance_meters) })}
                         </p>
                         <p className="mt-1 text-xs text-amber-900">{t("crossing_hint")}</p>
+                        <p className="mt-1 text-[11px] font-semibold text-brand">
+                          {t(leg.routing === "foot" ? "walk_route" : "walk_straight")}
+                          {leg.duration_seconds
+                            ? ` · ~${Math.max(1, Math.round(leg.duration_seconds / 60))} min`
+                            : ""}
+                        </p>
+                        {leg.instructions?.[0] && (
+                          <p className="mt-1 text-xs text-ink">{t("walk_first_step", { step: leg.instructions[0] })}</p>
+                        )}
                         <span className="mm block text-xs">
                           {leg.from_stop.stop_name_mm} → {leg.to_stop.stop_name_mm}
                         </span>

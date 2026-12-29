@@ -12,7 +12,7 @@ import { StopSearchPage } from "@/components/StopSearchPage";
 import { NearbyClient } from "@/components/NearbyClient";
 import { FavoritesPage } from "@/components/FavoritesPage";
 import { buildIndex } from "@/lib/transit-engine";
-import { downloadPack, readPack, type OfflinePack } from "@/lib/offline";
+import { downloadPack, readPack, type OfflineDownload, type OfflinePack } from "@/lib/offline";
 import { useLocale } from "@/lib/i18n";
 
 function OfflineViews({ pack }: { pack: OfflinePack }) {
@@ -33,7 +33,7 @@ function OfflineViews({ pack }: { pack: OfflinePack }) {
 
 function OfflineApp() {
   const { t, locale } = useLocale();
-  const [pack, setPack] = useState<OfflinePack | null>(null);
+  const [pack, setPack] = useState<OfflineDownload | null>(null);
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
   const index = useMemo(() => pack && buildIndex(pack.routes), [pack]);
@@ -82,6 +82,9 @@ function OfflineApp() {
             {pack && <p className="mt-1 text-ink-soft">{t("offline_saved", {
               n: pack.routes.length, date: new Date(pack.savedAt).toLocaleString(locale === "mm" ? "my" : "en"),
             })}</p>}
+            {pack?.removedAssets ? <p className="mt-1 text-xs text-ink-soft">
+              {t("offline_cleaned", { n: pack.removedAssets })}
+            </p> : null}
             <details open={!pack} className="mt-2">
               <summary className="cursor-pointer font-semibold">{t(pack ? "offline_refresh" : "offline_download")}</summary>
               <p className="my-2 text-ink-soft">{t("offline_help")}</p>

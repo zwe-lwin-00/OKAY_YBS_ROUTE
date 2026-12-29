@@ -8,6 +8,7 @@ import { filterRoutes, filterStops, uniqueAgencies } from "@/lib/search";
 import type { RouteData, RouteSummary, Stop } from "@/lib/types";
 import { LanguageToggle } from "./LanguageToggle";
 import { RouteBadge } from "./RouteBadge";
+import { AdminReports } from "./AdminReports";
 
 const field = "mt-1 min-h-11 w-full rounded-xl border border-line bg-bg-elevated px-3 py-2 text-base text-ink";
 const button = "min-h-11 rounded-xl border border-line px-3 text-sm font-semibold hover:bg-brand-soft disabled:opacity-50";
@@ -218,6 +219,7 @@ export function AdminEditor() {
                 setAgency("");
               }}>{t("admin_lock")}</button>
             </div>
+            <AdminReports token={token} />
             <div className="grid items-start gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
               <aside className="surface min-w-0 p-3">
                 <input type="search" className={field} aria-label={t("all_routes")} placeholder={t("search_routes_ph")}

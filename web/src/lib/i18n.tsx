@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useState,
 } from "react";
 import { useDeviceValue } from "./use-device-value";
 
@@ -14,12 +15,17 @@ export type Locale = "en" | "mm";
 const messages = {
   en: {
     nav_home: "Home",
+    skip_to_content: "Skip to main content",
+    routes_updated: "{n} routes shown",
+    trip_found: "{n} trip options found",
+    trip_selected: "Trip selected: {lines}",
     offline: "Offline mode",
     offline_open: "No connection · Open offline mode",
     offline_help: "Save all routes for stop search, nearby stops and trip planning without internet. Maps need a connection.",
     offline_download: "Download routes",
     offline_refresh: "Update routes",
     offline_saved: "{n} routes · Saved {date}",
+    offline_cleaned: "Removed {n} obsolete offline assets",
     offline_failed: "Could not load offline data. Check your connection and available storage, then retry.",
     offline_gps: "Your location is used only on this device. GPS trips aren’t saved or shared.",
     offline_exit: "Go online",
@@ -120,6 +126,27 @@ const messages = {
     plan_eta_body:
       "Arrival times come from distance and typical speeds — not live GPS. Buses may be earlier or later. Confirm on the street before you travel.",
     plan_eta_badge: "Static estimate · not live",
+    schedule_eta_badge: "Schedule-based estimate",
+    schedule_wait: "Expected wait: ~{minutes} min",
+    live_departure: "Live: Line {line} in ~{minutes} min",
+    walk_route: "Street walking route",
+    walk_straight: "Straight-line estimate · no footpath data",
+    walk_first_step: "First direction: {step}",
+    report_issue: "Report incorrect data",
+    report_title: "Report an incorrect stop or route",
+    report_privacy: "Do not enter personal information. Send only the route or stop correction.",
+    report_category: "What is incorrect?",
+    report_detail: "What should be checked?",
+    report_detail_ph: "Example: this stop is on the opposite side, or line 100 does not use this stop now.",
+    report_wrong_stop: "Wrong stop name or missing stop",
+    report_wrong_location: "Wrong map location / side of road",
+    report_wrong_direction: "Wrong direction or transfer",
+    report_missing_route: "Route is missing",
+    report_other: "Other data issue",
+    report_send: "Send report",
+    report_sending: "Sending…",
+    report_thanks: "Thank you. The route team can review this report.",
+    report_failed: "The report could not be sent. Try again later.",
     board_side: "Boarding side (estimated): {side} · Check the bus direction before boarding.",
     lane_right: "right",
     lane_left: "left",
@@ -149,6 +176,14 @@ const messages = {
     admin_changed: "Stops changed: {n}",
     admin_confirm: "Saving replaces the route file. Offline users must update their downloaded routes.",
     admin_write: "Save to disk",
+    admin_reports: "Data reports",
+    admin_report_filter: "Filter reports",
+    admin_report_status: "Review status",
+    admin_report_open: "Open",
+    admin_report_reviewed: "Reviewed",
+    admin_report_resolved: "Resolved",
+    admin_report_dismissed: "Dismissed",
+    admin_reports_empty: "No reports match this status.",
     stop_name_en: "English name",
     stop_name_mm: "Myanmar name",
     road: "Road / township",
@@ -192,12 +227,17 @@ const messages = {
   },
   mm: {
     nav_home: "ပင်မ",
+    skip_to_content: "အဓိကစာမျက်နှာသို့ ကျော်ရန်",
+    routes_updated: "လိုင်း {n} ခု ပြထားသည်",
+    trip_found: "ခရီးစဉ် {n} ခု တွေ့သည်",
+    trip_selected: "ရွေးထားသော ခရီးစဉ်: {lines}",
     offline: "အင်တာနက်မဲ့စနစ်",
     offline_open: "အင်တာနက်ပြတ်နေသည် · အင်တာနက်မဲ့စနစ် ဖွင့်ရန်",
     offline_help: "အင်တာနက်မရှိချိန်မှာ မှတ်တိုင်၊ အနီးဆုံးမှတ်တိုင်နဲ့ ခရီးစဉ်တွေ ရှာနိုင်ဖို့ ကားလိုင်းအားလုံးကို သိမ်းထားပါ။ မြေပုံအတွက် အင်တာနက်လိုပါတယ်။",
     offline_download: "ကားလိုင်းများ ဒေါင်းလုဒ်လုပ်မည်",
     offline_refresh: "ဒေတာ အသစ်ပြန်ယူမည်",
     offline_saved: "ကားလိုင်း {n} ခု · {date} တွင် သိမ်းထားသည်",
+    offline_cleaned: "မလိုတော့သော offline asset {n} ခု ဖျက်ပြီး",
     offline_failed: "ဒေတာ မရနိုင်ပါ။ အင်တာနက်နဲ့ စက်ရဲ့သိုလှောင်နိုင်မှုပမာဏကို စစ်ပြီး ထပ်ကြိုးစားပါ။",
     offline_gps: "တည်နေရာကို ဒီစက်ထဲမှာပဲ သုံးပါမယ်။ GPS ခရီးစဉ်ကို မှတ်တမ်းမသိမ်းပါ၊ မမျှဝေပါ။",
     offline_exit: "အွန်လိုင်း ပြန်သုံးမည်",
@@ -299,6 +339,27 @@ const messages = {
     plan_eta_body:
       "ရောက်ရှိချိန်ကို အကွာအဝေးနှင့် ပုံမှန်အမြန်နှုန်းဖြင့် ခန့်မှန်းထားသည် — live GPS မဟုတ်ပါ။ ဘတ်စ်စော/နောက်ကျနိုင်သည်။ မထွက်မီ လမ်းပေါ်တွင် အတည်ပြုပါ။",
     plan_eta_badge: "ခန့်မှန်း · live မဟုတ်",
+    schedule_eta_badge: "အချိန်ဇယားအခြေခံ ခန့်မှန်းချက်",
+    schedule_wait: "စောင့်ရမည့်အချိန် ~{minutes} မိနစ်",
+    live_departure: "Live: လိုင်း {line} ~{minutes} မိနစ်အတွင်း",
+    walk_route: "လမ်းအမှန်အတိုင်း လျှောက်သွားရမည့်လမ်း",
+    walk_straight: "မျဉ်းဖြောင့်ခန့်မှန်းချက် · လမ်းကြောင်းဒေတာမရှိပါ",
+    walk_first_step: "ပထမဆုံးညွှန်ကြားချက်: {step}",
+    report_issue: "ဒေတာမှားယွင်းမှု တင်ပြရန်",
+    report_title: "မှတ်တိုင် သို့မဟုတ် ကားလိုင်းအချက်အလက် မှားနေတာကို တင်ပြပါ",
+    report_privacy: "ကိုယ်ရေးကိုယ်တာ မထည့်ပါနဲ့။ မှားတဲ့မှတ်တိုင်/လိုင်းနဲ့ ပြင်ရမည့်အချက်အလက်ကိုပဲ ပို့ပါ။",
+    report_category: "ဘာမှားနေသလဲ",
+    report_detail: "ဘာကို စစ်ပေးရမလဲ",
+    report_detail_ph: "ဥပမာ — ဒီမှတ်တိုင်က လမ်းတစ်ဖက်မှာဖြစ်တယ်၊ သို့မဟုတ် လိုင်း 100 က ယခုဒီမှတ်တိုင်မဖြတ်တော့ပါ။",
+    report_wrong_stop: "မှတ်တိုင်နာမည်မှား / မပါ",
+    report_wrong_location: "မြေပုံတည်နေရာ သို့မဟုတ် လမ်းဘက်မှား",
+    report_wrong_direction: "သွားရမည့်ဘက် သို့မဟုတ် ကားပြောင်းတာ မှား",
+    report_missing_route: "ကားလိုင်း မပါ",
+    report_other: "အခြားဒေတာပြဿနာ",
+    report_send: "တင်ပြမည်",
+    report_sending: "ပို့နေသည်…",
+    report_thanks: "ကျေးဇူးပါ။ ဒေတာအသင်းက ဒီတင်ပြချက်ကို ပြန်စစ်နိုင်ပါပြီ။",
+    report_failed: "တင်ပြချက် မပို့နိုင်ပါ။ နောက်မှ ထပ်ကြိုးစားပါ။",
     board_side: "ကားတက်ရမည့်ဘက် (ခန့်မှန်း) - {side}။ မတက်မီ ကားသွားမည့်ဘက်ကို စစ်ဆေးပါ။",
     lane_right: "ညာဘက်",
     lane_left: "ဘယ်ဘက်",
@@ -328,6 +389,14 @@ const messages = {
     admin_changed: "ပြင်ထားသော မှတ်တိုင် {n} ခု",
     admin_confirm: "သိမ်းလိုက်ရင် မူရင်းဖိုင်ကို အစားထိုးပါမယ်။ အင်တာနက်မဲ့စနစ်သုံးသူတွေက ဒေတာအသစ် ပြန်ယူဖို့ လိုပါတယ်။",
     admin_write: "ဖိုင်တွင် သိမ်းမည်",
+    admin_reports: "ဒေတာတင်ပြချက်များ",
+    admin_report_filter: "တင်ပြချက် စစ်ထုတ်ရန်",
+    admin_report_status: "စစ်ဆေးမှုအခြေအနေ",
+    admin_report_open: "အသစ်",
+    admin_report_reviewed: "စစ်ပြီး",
+    admin_report_resolved: "ဖြေရှင်းပြီး",
+    admin_report_dismissed: "ပယ်ထား",
+    admin_reports_empty: "ဒီအခြေအနေဖြင့် တင်ပြချက်မရှိပါ။",
     stop_name_en: "အင်္ဂလိပ်အမည်",
     stop_name_mm: "မြန်မာအမည်",
     road: "လမ်း / မြို့နယ်",
@@ -381,9 +450,19 @@ type LocaleContextValue = {
 const LocaleContext = createContext<LocaleContextValue | null>(null);
 const STORAGE_KEY = "ybs-finder-locale";
 
-export function LocaleProvider({ children }: { children: React.ReactNode }) {
-  const [saved, setLocale, failed] = useDeviceValue(STORAGE_KEY);
-  const locale: Locale = saved === "mm" ? "mm" : "en";
+export function LocaleProvider({ children, initialLocale = "en" }: {
+  children: React.ReactNode;
+  initialLocale?: Locale;
+}) {
+  const [saved, saveLocale, failed] = useDeviceValue(STORAGE_KEY);
+  const [hydrated, setHydrated] = useState(false);
+  const locale: Locale = hydrated && saved === "mm" ? "mm"
+    : hydrated && saved === "en" ? "en" : initialLocale;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setHydrated(true), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     document.documentElement.lang = locale === "mm" ? "my" : "en";
@@ -401,6 +480,11 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
     },
     [locale],
   );
+
+  const setLocale = useCallback((next: string) => {
+    saveLocale(next);
+    document.cookie = `${STORAGE_KEY}=${encodeURIComponent(next)}; path=/; max-age=31536000; samesite=lax`;
+  }, [saveLocale]);
 
   const value = useMemo(
     () => ({ locale, setLocale, t }),

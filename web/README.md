@@ -65,6 +65,21 @@ The planner sends coordinates to the server only when searching. GPS results are
 - Google / Apple Maps walking links on walk legs
 - Sort: balanced time / fewer walks / fewer hops
 - Static duration estimate (not live ETA)
+- If a route supplies `schedule`, the planner uses its departure times or
+  first/last departure plus headway to include the expected wait before boarding
+  each ride. It labels those results `schedule`, distinct from `static_estimate`.
+- Optional live arrivals: configure `YBS_LIVE_ETA_URL` with a URL containing
+  `{stopId}`. The endpoint must return
+  `{"arrivals":[{"stop_id":"...","arrival_at":"ISO-8601","bus_line":"100"}]}`.
+  Set `YBS_LIVE_ETA_TOKEN` only if the provider requires bearer authentication.
+  Without a configured source `/api/eta?stopId=...` returns 503 rather than
+  presenting fabricated live data.
+- Walking legs between public route stops use `YBS_WALK_ROUTER_URL` (defaults
+  to the OSMF Valhalla pedestrian service) for street geometry, distance,
+  duration and written directions. GPS-origin access legs are never sent to the
+  walking provider. Set the variable to an empty string to disable it; plans
+  then clearly report straight-line walking estimates. Deployments with regular
+  production traffic should use an owned Valhalla instance.
 - Recent A→B history (localStorage)
 - Ambiguous same-name stop hints (check curb/side)
 
@@ -109,6 +124,31 @@ Chrome profile, simulated coordinates and a temporary copy of the route files.
 It checks navigation during slow requests, QR and ETA selection, missing storage,
 offline restart, failed updates, and editing without writing to the source dataset.
 It does not verify real bus schedules, GPS accuracy or map tile availability.
+
+Production responses include HSTS, anti-framing, MIME sniffing, referrer and
+permissions headers. The request nonce-based Content Security Policy permits
+only same-origin application code, same-origin workers, inline Leaflet styling
+and OpenStreetMap map images. Pages render per request so Next.js can attach the
+fresh nonce to its scripts.
+
+## Public data reports
+
+Route and stop pages include **Report incorrect data**. Reports contain only the
+route/stop identifiers, issue category, a short correction and the current page
+path; they do not contain GPS coordinates, IP addresses or contact details.
+Requests are rate-limited and a honeypot blocks simple automated submissions.
+
+The server stores reports separately from route source files in
+`<YBS_DATA_ROOT>/.data/reports.json` (override with `YBS_REPORTS_FILE`).
+Authenticated admin APIs allow operators to list reports and set their status
+to `open`, `reviewed`, `resolved` or `dismissed`. The admin panel also supports
+filtering and JSON export. Offline mode hides the submission action because
+reports are never silently queued or submitted later.
+
+Offline refresh writes an asset manifest beside the route snapshot. After the new
+shell and route payload are installed successfully, obsolete `/_next/static/`
+entries are removed from Cache Storage and the UI reports the cleanup count.
+Failed downloads keep the last verified shell and route snapshot available.
 
 ## Admin editor
 

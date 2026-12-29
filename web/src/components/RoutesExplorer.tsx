@@ -41,6 +41,7 @@ export function RoutesExplorer({
             </svg>
           </span>
           <input
+            aria-label={t("search")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t("search_routes_ph")}
@@ -58,7 +59,7 @@ export function RoutesExplorer({
             />
             QR
           </label>
-          <select
+          <select aria-label={t("agency")}
             value={agency}
             onChange={(e) => setAgency(e.target.value)}
             className="min-h-11 rounded-full border border-line bg-bg-elevated px-3 text-sm outline-none"
@@ -95,7 +96,7 @@ export function RoutesExplorer({
         </section>
       ) : null)}
 
-      <p className="mt-4 text-sm text-ink-soft">
+      <p className="mt-4 text-sm text-ink-soft" role="status" aria-live="polite">
         {t("routes_count", { n: filtered.length })}
       </p>
 

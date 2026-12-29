@@ -1,19 +1,161 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getTransitIndex, loadTransitRoutes, planTrips } from "../src/lib/transit-index";
+import { assertCompleteTransitRoutes, getTransitIndex, loadTransitRoutes, planTrips, TransitDataError } from "../src/lib/transit-index";
 import { buildPlaceIds } from "../src/lib/stop-id";
 import { haversineMeters } from "../src/lib/geo";
 import { validatePack, type OfflinePack } from "../src/lib/offline";
 import * as local from "../src/lib/transit-engine";
 import { buildTransferGraph, searchTransfers } from "../src/lib/transfer-search";
-import { collectTripPath, mapsWalkUrls } from "../src/lib/trip-estimate";
-import { etaForPlan } from "../src/lib/eta";
+import { collectTripPath, estimatePlan, mapsWalkUrls, nextScheduledDeparture } from "../src/lib/trip-estimate";
+import { etaForPlan, liveEtaProvider } from "../src/lib/eta";
 import { planOptions } from "../src/lib/api-limits";
+import { addWalkingRoutes, routeWalk } from "../src/lib/walking-router";
+
+process.env.YBS_WALK_ROUTER_URL = "";
 
 const kyiSu = "kyi su@16.8747,96.2800";
 const kyiSuReturn = "kyi su@16.8746,96.2799";
 const warso = "warso@16.7826,96.1837";
 const warsoReturn = "warso@16.7826,96.1827";
+
+test("schedule timing uses the next real departure and service window", () => {
+  const now = new Date("2026-01-05T01:00:00.000Z"); // Monday 07:30 in Yangon.
+  const next = nextScheduledDeparture({
+    first_departure: "07:00", last_departure: "20:00", headway_minutes: 20, days: ["mon"],
+  }, now);
+  assert.equal(next?.waitMinutes, 10);
+  assert.equal(next?.departAt.toISOString(), "2026-01-05T01:10:00.000Z");
+  const tomorrow = nextScheduledDeparture({
+    first_departure: "07:00", last_departure: "20:00", headway_minutes: 20, days: ["tue"],
+  }, now);
+  assert.equal(tomorrow?.departAt.toISOString(), "2026-01-06T00:30:00.000Z");
+});
+
+test("live provider rejects malformed data and accepts an operator arrival contract", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalUrl = process.env.YBS_LIVE_ETA_URL;
+  process.env.YBS_LIVE_ETA_URL = "https://timing.example/arrivals/{stopId}";
+  try {
+    globalThis.fetch = async (input) => {
+      assert.match(String(input), /p_lr4rhu/);
+      return Response.json({ arrivals: [{
+        stop_id: "p_lr4rhu", bus_line: "100", arrival_at: "2026-01-05T01:10:00.000Z",
+      }] });
+    };
+    const arrivals = await liveEtaProvider.getVehicleEtas("p_lr4rhu");
+    assert.equal(arrivals?.[0].bus_line, "100");
+    globalThis.fetch = async () => Response.json({ arrivals: [{ stop_id: "p_lr4rhu" }] });
+    await assert.rejects(() => liveEtaProvider.getVehicleEtas("p_lr4rhu"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalUrl === undefined) delete process.env.YBS_LIVE_ETA_URL;
+    else process.env.YBS_LIVE_ETA_URL = originalUrl;
+  }
+});
+
+test("trip ETA explicitly distinguishes scheduled waiting from static estimates", async () => {
+  const result = await planTrips("p_1gqe2ed", "p_1k2iu6o", 0);
+  const base = result?.plans.find((item) => item.id === "0-100:outbound:4-5");
+  assert.ok(base);
+  const scheduled = structuredClone(base);
+  const ride = scheduled.legs.find((leg) => leg.type === "ride");
+  assert.ok(ride?.type === "ride");
+  ride.schedule = { departures: ["07:40"], days: ["mon"] };
+  const now = new Date("2026-01-05T01:00:00.000Z");
+  const estimate = estimatePlan(scheduled, now);
+  assert.equal(estimate.timing_source, "schedule");
+  assert.equal(estimate.wait_minutes, 10);
+  assert.ok(estimate.estimated_minutes > estimatePlan(base, now).estimated_minutes);
+  assert.equal(etaForPlan(scheduled, now).source, "schedule");
+  assert.equal(etaForPlan(base, now).source, "static_estimate");
+});
+
+test("walking router decodes street geometry but never routes private GPS access", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalUrl = process.env.YBS_WALK_ROUTER_URL;
+  process.env.YBS_WALK_ROUTER_URL = "https://walk.example";
+  const access = {
+    type: "walk" as const,
+    from_stop: { index: "0", stop_name_en: "GPS", stop_name_mm: "", road: "", latitude: 16.876, longitude: 96.28 },
+    to_stop: { index: "1", stop_name_en: "Stop", stop_name_mm: "", road: "", latitude: 16.875, longitude: 96.281 },
+    distance_meters: 100, reason: "access" as const,
+  };
+  try {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return Response.json({ trip: { legs: [{
+        shape: "kh}d_@azmsvDc@dC",
+        summary: { length: 0.15, time: 115 },
+        maneuvers: [{ instruction: "Walk east" }],
+      }] } });
+    };
+    assert.equal((await routeWalk(access)).routing, undefined);
+    assert.equal(calls, 0);
+    const routed = await routeWalk({ ...access, reason: "transfer" });
+    assert.equal(routed.routing, "foot");
+    assert.equal(routed.distance_meters, 150);
+    assert.equal(routed.duration_seconds, 115);
+    assert.ok((routed.path?.length ?? 0) >= 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalUrl === undefined) delete process.env.YBS_WALK_ROUTER_URL;
+    else process.env.YBS_WALK_ROUTER_URL = originalUrl;
+  }
+});
+
+test("routing rejects transfer walks that exceed the selected street-walk limit", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalUrl = process.env.YBS_WALK_ROUTER_URL;
+  process.env.YBS_WALK_ROUTER_URL = "https://walk.example";
+  try {
+    globalThis.fetch = async () => Response.json({ trip: { legs: [{
+      shape: "kh}d_@azmsvDc@dC", summary: { length: 0.35, time: 300 }, maneuvers: [],
+    }] } });
+    const walk = {
+      type: "walk" as const,
+      from_stop: { index: "1", stop_name_en: "A", stop_name_mm: "", road: "", latitude: 16.8, longitude: 96.1 },
+      to_stop: { index: "2", stop_name_en: "B", stop_name_mm: "", road: "", latitude: 16.801, longitude: 96.101 },
+      distance_meters: 150, reason: "transfer" as const,
+    };
+    const plan = {
+      id: "walk-limit", transfers: 1 as const, score: 1, total_ride_stops: 2,
+      total_walk_meters: 150, summary: "test", legs: [walk],
+    };
+    const result = await addWalkingRoutes([plan], 300);
+    assert.deepEqual(result.plans, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalUrl === undefined) delete process.env.YBS_WALK_ROUTER_URL;
+    else process.env.YBS_WALK_ROUTER_URL = originalUrl;
+  }
+});
+
+test("routed walking duration controls trip ETA instead of straight-line speed", () => {
+  const now = new Date("2026-01-05T01:00:00.000Z");
+  const walk = {
+    type: "walk" as const,
+    from_stop: { index: "0", stop_name_en: "A", stop_name_mm: "", road: "", latitude: 16.8, longitude: 96.1 },
+    to_stop: { index: "1", stop_name_en: "B", stop_name_mm: "", road: "", latitude: 16.81, longitude: 96.11 },
+    distance_meters: 200, duration_seconds: 600, routing: "foot" as const,
+  };
+  const plan = {
+    id: "timed-walk", transfers: 0 as const, score: 1, total_ride_stops: 0,
+    total_walk_meters: 200, summary: "test", legs: [walk],
+  };
+  assert.equal(estimatePlan(plan, now).walk_minutes, 10);
+  assert.equal(estimatePlan(plan, now).estimated_minutes, 10);
+});
+
+test("an incomplete transit dataset fails instead of building a partial index", async () => {
+  const routes = await loadTransitRoutes();
+  const missing = routes.slice(0, -1);
+  assert.throws(
+    () => assertCompleteTransitRoutes(routes.map(({ summary }) => summary), missing),
+    (error) => error instanceof TransitDataError && error.missingSlugs.length === 1 &&
+      error.missingSlugs[0] === routes.at(-1)?.summary.slug,
+  );
+});
 
 test("every catalog direction is reachable via public stop links and the transfer graph matches actual distances", async () => {
   const index = await getTransitIndex();
@@ -56,7 +198,7 @@ test("a short ride has the same nonzero duration in the planner and ETA", async 
 });
 
 test("each ride lists exactly its boarding, intermediate and alighting stops in travel order", async () => {
-  const routes = await loadTransitRoutes(true);
+  const routes = await loadTransitRoutes();
   for (const [from, to, transfers, walk] of [
     [kyiSu, warso, 0, 130],
     [warsoReturn, kyiSuReturn, 0, 130],
@@ -91,7 +233,7 @@ test("ETA can reproduce the last less-walking option of a shared 12-trip search"
 });
 
 test("downloaded routes support new local searches and transfers after a JSON round trip", async () => {
-  const routes = await loadTransitRoutes(true);
+  const routes = await loadTransitRoutes();
   const pack: OfflinePack = JSON.parse(JSON.stringify({
     version: 1, savedAt: Date.now(), routeCount: routes.length, routes,
   }));

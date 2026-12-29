@@ -52,12 +52,8 @@ export function TripMapInner({ ridePaths, transfers, walks, start, end }: Props)
     for (const ride of ridePaths) {
       for (const p of ride.points) pts.push([p.latitude, p.longitude]);
     }
-    for (const w of walks) {
-      pts.push(
-        [w.from.latitude, w.from.longitude],
-        [w.to.latitude, w.to.longitude],
-      );
-    }
+    for (const w of walks) for (const point of w.points)
+      pts.push([point.latitude, point.longitude]);
     return pts;
   }, [ridePaths, walks]);
 
@@ -99,13 +95,11 @@ export function TripMapInner({ ridePaths, transfers, walks, start, end }: Props)
       {walks.map((w, i) => (
         <Polyline
           key={`walk-${i}`}
-          positions={[
-            [w.from.latitude, w.from.longitude],
-            [w.to.latitude, w.to.longitude],
-          ]}
+          positions={w.points.map((point) =>
+            [point.latitude, point.longitude] as [number, number])}
           pathOptions={{
             color: "#666",
-            weight: 3,
+            weight: w.routing === "foot" ? 4 : 3,
             opacity: 0.85,
             dashArray: "6 8",
           }}

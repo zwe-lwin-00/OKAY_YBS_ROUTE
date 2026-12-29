@@ -96,6 +96,10 @@ export function AppShell({ children, offlinePage = false }: { children: React.Re
 
   return (
     <div className="app-shell mx-auto flex min-h-dvh w-full max-w-6xl flex-col px-3 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-3 sm:px-6 sm:pt-5 lg:px-8 lg:pb-12">
+      <a href="#main-content"
+        className="skip-link fixed left-3 top-3 z-50 -translate-y-24 rounded-xl bg-ink px-4 py-3 font-bold text-white focus:translate-y-0">
+        {t("skip_to_content")}
+      </a>
       <header className="mb-5 flex flex-wrap items-center justify-between gap-2 sm:mb-7">
         <Link href="/" aria-label="YBS Finder" className="min-w-0 rounded-xl">
           <BrandMark />
@@ -105,8 +109,10 @@ export function AppShell({ children, offlinePage = false }: { children: React.Re
             aria-pressed={dark === "1"} onClick={() => setDark(dark ? "" : "1")}>
             <NavIcon name="moon" />
           </button>
-          <button className="display-button" aria-label={t("large_type")} title={t("large_type")}
-            aria-pressed={large === "1"} onClick={() => setLarge(large ? "" : "1")}>A+</button>
+          <button className="display-button" aria-label="Larger text A+" title={t("large_type")}
+            aria-pressed={large === "1"} onClick={() => setLarge(large ? "" : "1")}>
+            <span aria-hidden>A+</span><span className="sr-only">{t("large_type")}</span>
+          </button>
           <LanguageToggle />
         </div>
           <nav
@@ -142,7 +148,7 @@ export function AppShell({ children, offlinePage = false }: { children: React.Re
       )}
       {(darkError || largeError) && <p role="alert">{t("storage_error")}</p>}
 
-      <main className="flex-1">{children}</main>
+      <main id="main-content" tabIndex={-1} className="flex-1">{children}</main>
 
       <footer className="mt-12 hidden border-t border-line pt-4 text-xs text-ink-faint md:block">
         {t("footer_note")}

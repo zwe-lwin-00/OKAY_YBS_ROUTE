@@ -76,6 +76,10 @@ body {
   box-shadow: var(--focus);
 }
 
+.skip-link:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent);
+}
+
 .mm {
   font-family: var(--font-noto-mm), var(--font-figtree), sans-serif;
   line-height: 1.6;
@@ -111,6 +115,7 @@ body {
 .night .bg-amber-50 { background: #352b16; border-color: #765c2d; }
 .night [class*="text-amber-9"] { color: #ffe1a3; }
 .night .text-red-700 { color: #ffaca4; }
+.night .bg-brand.text-white { color: #08221b; }
 .night .leaflet-tile-pane { filter: brightness(.8) saturate(.8); }
 .large-type { font-size: 118.75%; }
 .app-shell { overflow-wrap: anywhere; }

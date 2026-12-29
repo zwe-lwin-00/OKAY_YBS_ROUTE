@@ -4,6 +4,7 @@ import { locationSchema, PLAN_LIMIT_MAX, planOptions, rateLimit } from "@/lib/ap
 import { planTrips, resetTransitIndex } from "@/lib/transit-index";
 import { BOARDING_RADIUS_METERS } from "@/lib/geo";
 import type { LatLng } from "@/lib/types";
+import { transitErrorResponse } from "@/lib/api-errors";
 
 export function GET(request: Request) {
   return handlePlan(request, false);
@@ -65,13 +66,12 @@ async function handlePlan(request: Request, gps: boolean) {
         limit: options.limit,
         limitMax: PLAN_LIMIT_MAX,
         eta: "static_estimate",
+        walking: result.meta?.routed_walk_legs ? "foot" : "straight_line",
+        routedWalkLegs: result.meta?.routed_walk_legs ?? 0,
         ...(gps && { boardingRadiusMeters: BOARDING_RADIUS_METERS }),
       },
     }, gps ? { headers: { "Cache-Control": "private, no-store" } } : undefined);
   } catch (error) {
-    return NextResponse.json(
-      { error: "Trip planning failed", detail: String(error) },
-      { status: 500 },
-    );
+    return transitErrorResponse(error, "Trip planning failed");
   }
 }

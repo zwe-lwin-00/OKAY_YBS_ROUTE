@@ -9,6 +9,7 @@ import { RouteBadge } from "./RouteBadge";
 import { RouteMap } from "./RouteMap";
 import { StopList } from "./StopList";
 import { useOfflineIndex } from "./OfflineContext";
+import { ReportIssue } from "./ReportIssue";
 
 export function RouteDetail({ summary, stops, meta }: {
   summary: RouteSummary;
@@ -38,6 +39,7 @@ export function RouteDetail({ summary, stops, meta }: {
         <p className="mt-2 text-sm text-ink-soft">
           {summary.agency} · {t("stop_total", { n: stops.length })} · {summary.route_type} · QR: {summary.qr_payment}
         </p>
+        <div className="mt-3"><ReportIssue routeSlug={summary.slug} /></div>
         {split && (
           <div className="mt-4 grid grid-cols-3 gap-1 rounded-2xl bg-bg p-1">
             {(["all", "outbound", "inbound"] as const).map((item) => (

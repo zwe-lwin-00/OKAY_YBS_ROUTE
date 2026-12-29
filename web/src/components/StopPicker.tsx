@@ -25,6 +25,12 @@ export function StopPicker({
   const [open, setOpen] = useState(false);
   const search = useStopSearch(open ? query : null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [activeOption, setActiveOption] = useState(-1);
+
+  useEffect(() => {
+    if (activeOption >= 0) document.getElementById(`${id}-option-${activeOption}`)?.scrollIntoView({ block: "nearest" });
+  }, [activeOption, id]);
 
   useEffect(() => {
     function onDoc(e: MouseEvent) {
@@ -54,14 +60,39 @@ export function StopPicker({
       <div className="flex items-center gap-2 rounded-2xl border border-line bg-white/85 p-2 shadow-[var(--shadow)] backdrop-blur">
         <input
           id={id}
+          ref={inputRef}
           aria-autocomplete="list"
+          role="combobox"
+          aria-expanded={open}
+          aria-activedescendant={activeOption >= 0 ? `${id}-option-${activeOption}` : undefined}
           aria-controls={open ? `${id}-options` : undefined}
           value={query}
           placeholder={placeholder}
           autoComplete="off"
           onFocus={() => setOpen(true)}
           onKeyDown={(event) => {
-            if (event.key === "Escape") setOpen(false);
+            if (event.key === "Escape") {
+              setOpen(false);
+              setActiveOption(-1);
+            }
+            if (event.key === "ArrowDown" && search?.stops.length) {
+              event.preventDefault();
+              setActiveOption((current) => (current + 1) % search.stops.length);
+              setOpen(true);
+            }
+            if (event.key === "ArrowUp" && search?.stops.length) {
+              event.preventDefault();
+              setActiveOption((current) =>
+                current <= 0 ? search.stops.length - 1 : current - 1);
+              setOpen(true);
+            }
+            if (event.key === "Enter" && activeOption >= 0 && search?.stops[activeOption]) {
+              event.preventDefault();
+              onChange(search.stops[activeOption]);
+              setInput("");
+              setOpen(false);
+              inputRef.current?.focus();
+            }
           }}
           onChange={(e) => {
             setInput(e.target.value);
@@ -100,25 +131,31 @@ export function StopPicker({
       ) : null}
 
       {open ? (
-        <ul id={`${id}-options`} className="stop-options relative z-30 mt-2 max-h-72 w-full overflow-auto rounded-2xl border border-line bg-bg-elevated py-1 shadow-[var(--shadow)] lg:absolute">
+        <ul id={`${id}-options`} role="listbox" className="stop-options relative z-30 mt-2 max-h-72 w-full overflow-auto rounded-2xl border border-line bg-bg-elevated py-1 shadow-[var(--shadow)] lg:absolute">
           {!search ? (
             <li className="px-3 py-3 text-sm text-ink-soft">{t("searching")}</li>
           ) : search.failed ? (
             <li className="px-3 py-3 text-sm text-red-700" role="alert">{t("search_failed")}</li>
           ) : search.stops.length ? (
-            search.stops.map((stop) => {
+            search.stops.map((stop, optionIndex) => {
               const nameKey = stop.name_en.trim().toLowerCase();
               const dupInList = (ambiguousInResults.get(nameKey) ?? 0) > 1;
               const showAmbiguous = stop.ambiguous || dupInList;
               return (
                 <li key={stop.id}>
                   <button
+                    id={`${id}-option-${optionIndex}`}
+                    role="option"
+                    aria-selected={activeOption === optionIndex}
+                    onMouseDown={(event) => event.preventDefault()}
                     type="button"
                     className="flex w-full flex-col items-start px-3 py-2.5 text-left hover:bg-brand/8"
                     onClick={() => {
                       onChange(stop);
                       setInput("");
                       setOpen(false);
+                      setActiveOption(-1);
+                      inputRef.current?.focus();
                     }}
                   >
                     <span className="flex flex-wrap items-center gap-2">

@@ -7,6 +7,7 @@ import {
   rateLimit,
 } from "@/lib/api-limits";
 import { nearbyStops } from "@/lib/transit-index";
+import { transitErrorResponse } from "@/lib/api-errors";
 
 export function GET(request: Request) {
   return handleNearby(request);
@@ -58,9 +59,6 @@ async function handleNearby(request: Request) {
       meta: { limit, radiusMax: NEARBY_RADIUS_MAX },
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Nearby search failed", detail: String(error) },
-      { status: 500 },
-    );
+    return transitErrorResponse(error, "Nearby search failed");
   }
 }

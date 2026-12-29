@@ -2,8 +2,10 @@ import type { TransitRoute } from "./transit-engine";
 
 const CACHE = "ybs-offline-v1";
 const DATA = "/api/offline";
+const MANIFEST = "/offline-assets.json";
 
 export type OfflinePack = { version: 1; savedAt: number; routeCount: number; routes: TransitRoute[] };
+export type OfflineDownload = OfflinePack & { removedAssets?: number };
 
 export function validatePack(pack: OfflinePack) {
   if (pack?.version !== 1 || !Number.isFinite(pack.savedAt) ||
@@ -37,6 +39,22 @@ export function validatePack(pack: OfflinePack) {
 export async function readPack() {
   const cached = await caches.match(DATA, { cacheName: CACHE });
   return cached ? validatePack(await cached.json()) : null;
+}
+
+export async function offlineAssetKeys() {
+  const cache = await caches.open(CACHE);
+  return (await cache.keys()).map((request) => request.url);
+}
+
+async function pruneAssets(cache: Cache, keep: Set<string>) {
+  const keepRequests = new Set([...keep].map((url) => new Request(url, { cache: "no-store" }).url));
+  const requests = await cache.keys();
+  const stale = requests.filter((request) => {
+    const url = new URL(request.url);
+    return url.pathname.startsWith("/_next/static/") && !keepRequests.has(request.url);
+  });
+  await Promise.all(stale.map((request) => cache.delete(request)));
+  return stale.length;
 }
 
 export async function downloadPack() {
@@ -75,5 +93,8 @@ export async function downloadPack() {
   await cache.addAll([...fonts]);
   await cache.put("/offline", shell);
   await cache.put(DATA, response);
-  return pack;
+  const assetsToKeep = new Set([...assets, ...fonts].map((url) => new URL(url, location.origin).href));
+  await cache.put(MANIFEST, Response.json({ savedAt: pack.savedAt, assets: [...assetsToKeep] }));
+  const removedAssets = await pruneAssets(cache, assetsToKeep);
+  return { ...pack, removedAssets };
 }

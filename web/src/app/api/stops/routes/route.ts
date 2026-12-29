@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getRoutesServingStop } from "@/lib/transit-index";
+import { transitErrorResponse } from "@/lib/api-errors";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -19,9 +20,6 @@ export async function GET(request: Request) {
       routes: result.routes,
     });
   } catch (error) {
-    return NextResponse.json(
-      { error: "Failed to load routes for stop", detail: String(error) },
-      { status: 500 },
-    );
+    return transitErrorResponse(error, "Failed to load routes for stop");
   }
 }

@@ -34,6 +34,7 @@ const scheduleSchema = z
     last_departure: z.string().nullable().optional(),
     headway_minutes: z.number().nullable().optional(),
     days: z.array(z.string()).optional(),
+    departures: z.array(z.string()).optional(),
     notes: z.string().optional(),
     source: z.string().optional(),
     updated_at: z.string().optional(),
