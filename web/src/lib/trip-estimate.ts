@@ -243,6 +243,7 @@ export function collectTripPath(legs: TripLeg[]): {
     bus_line: string;
     direction: string;
     points: { latitude: number; longitude: number }[];
+    stops: { latitude: number; longitude: number; name: string; index: string; showLabel: boolean }[];
   }[];
   transfers: {
     latitude: number;
@@ -260,6 +261,7 @@ export function collectTripPath(legs: TripLeg[]): {
     bus_line: string;
     direction: string;
     points: { latitude: number; longitude: number }[];
+    stops: { latitude: number; longitude: number; name: string; index: string; showLabel: boolean }[];
   }[] = [];
   const transfers: {
     latitude: number;
@@ -317,6 +319,16 @@ export function collectTripPath(legs: TripLeg[]): {
       bus_line: leg.bus_line,
       direction: leg.direction,
       points,
+      stops: leg.stops.map((stop, stopIndex) => ({
+        latitude: leg.path?.[stopIndex]?.latitude ??
+          (stop.index === leg.from_stop.index ? leg.from_stop.latitude : leg.to_stop.latitude),
+        longitude: leg.path?.[stopIndex]?.longitude ??
+          (stop.index === leg.from_stop.index ? leg.from_stop.longitude : leg.to_stop.longitude),
+        name: stop.stop_name_en,
+        index: stop.index,
+        showLabel: stopIndex === 0 || stopIndex === leg.stops.length - 1 ||
+          stopIndex % Math.max(1, Math.ceil(leg.stops.length / 8)) === 0,
+      })),
     });
   }
 

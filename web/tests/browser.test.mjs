@@ -140,7 +140,8 @@ test("primary pages pass WCAG 2.2 AA automated accessibility checks", async (t) 
   await button(page, "Close").click();
   await page.goto(direct);
   await choosePlan(page);
-  await page.getByText("Edit trip", { exact: false }).click();
+  assert.equal(await page.getByLabel("From", { exact: true }).isVisible(), true);
+  assert.equal(await page.getByLabel("To", { exact: true }).isVisible(), true);
   await button(page, "Trip QR code").click();
   dialogAudit = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
@@ -178,7 +179,7 @@ test("keyboard users can skip, select a stop and keep focus after trip selection
   await page.waitForFunction(() => document.activeElement?.textContent === "Your journey");
   assert.equal(await page.locator("button.snap-start").count(), 0);
   await button(page, "Back to route choices").click();
-  assert.equal(await page.locator("button.snap-start").count(), 3);
+  assert.equal(await page.locator("button.snap-start").count(), 12);
 });
 
 test("security policy still permits planner maps, QR, fonts and offline worker", async (t) => {
@@ -192,9 +193,7 @@ test("security policy still permits planner maps, QR, fonts and offline worker",
   await page.goto(direct);
   await choosePlan(page);
   assert.ok(await page.locator("script[nonce]").count() > 0);
-  await page.getByText("Show trip map", { exact: true }).click();
   await page.locator(".leaflet-container").waitFor();
-  await page.getByText("Edit trip", { exact: false }).click();
   await button(page, "Trip QR code").click();
   await page.locator("dialog svg").waitFor();
   assert.deepEqual(violations, []);
@@ -335,14 +334,12 @@ test("shared trip, QR, preference changes and a superseded selection", async (t)
   await page.goto(direct);
   await page.locator("button.snap-start").nth(1).click();
   await page.waitForURL(/134/);
-  await page.getByText("Edit trip", { exact: false }).click();
   await button(page, "Trip QR code").click();
   await page.locator("dialog svg").waitFor();
   await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Trip QR code");
   await page.reload();
   await page.locator('article a[href="/routes/134"]').waitFor();
-  await page.getByText("Edit trip", { exact: false }).click();
   await page.getByText("Trip options", { exact: true }).click();
   await button(page, "1").click();
   assert.equal(new URL(page.url()).searchParams.has("plan"), false);
@@ -372,11 +369,8 @@ test("home search shows bus alternatives and ordered stops for the selected ride
   const rides = selected.legs.filter((leg) => leg.type === "ride");
   assert.ok(rides.length);
   assert.equal(await page.locator("article").count(), 0);
-  assert.equal(await page.locator("button.snap-start").count(), Math.min(3, data.plans.length));
-  if (data.plans.length > 3) {
-    await button(page, `Show all ${data.plans.length} journeys`).click();
-    assert.equal(await page.locator("button.snap-start").count(), data.plans.length);
-  }
+  assert.equal(await page.locator("button.snap-start").count(), data.plans.length);
+  assert.equal(await page.getByRole("button", { name: /Show all .* journeys|Show fewer journeys/ }).count(), 0);
   await choosePlan(page);
   assert.equal(await page.locator("article details").count(), rides.length);
   await page.locator("article details").first().click();
@@ -396,16 +390,21 @@ test("home search shows bus alternatives and ordered stops for the selected ride
     const lastRides = data.plans.at(-1).legs.filter((leg) => leg.type === "ride");
     assert.equal(await page.locator("article details").count(), lastRides.length);
     await button(page, "Back to route choices").click();
-    await button(page, "Show fewer journeys").click();
-    assert.equal(await page.locator("button.snap-start").count(), 3);
   }
   await choosePlan(page);
   for (const width of [320, 375, 768, 1024, 1366]) {
     await page.setViewportSize({ width, height: 812 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
   }
-  await page.getByText("Show trip map", { exact: true }).click();
   await page.locator(".leaflet-container").waitFor();
+  assert.ok(await page.locator(".trip-stop-name").count() > 0);
+  await page.locator(".trip-user-location").waitFor();
+  const mapBeforeDetails = await page.evaluate(() => {
+    const map = document.querySelector(".leaflet-container");
+    const firstDetail = document.querySelector("article details");
+    return Boolean(map && firstDetail && map.getBoundingClientRect().top < firstDetail.getBoundingClientRect().top);
+  });
+  assert.equal(mapBeforeDetails, true);
 });
 
 test("home GPS retains the selected destination and starts location lookup", async (t) => {
@@ -475,18 +474,21 @@ test("trip map fits the selected route after it is revealed and changed", async 
   const page = await open(t);
   await page.goto(direct);
   await choosePlan(page);
-  assert.equal(await page.locator(".leaflet-container").count(), 0);
-  await page.getByText("Show trip map", { exact: true }).click();
+  await page.locator(".leaflet-container").waitFor();
   async function checkBounds() {
     await page.waitForFunction(() => {
       const map = document.querySelector(".leaflet-container");
-      const markers = [...document.querySelectorAll(".leaflet-marker-icon")];
+      const markers = [...document.querySelectorAll(".trip-stop-dot, .trip-user-location")];
       if (!map || markers.length < 2) return false;
       const rect = map.getBoundingClientRect();
       const positions = markers.map((marker) => marker.getBoundingClientRect());
-      const first = positions[0], last = positions.at(-1);
-      const spread = Math.max(Math.abs(first.left - last.left) / rect.width, Math.abs(first.top - last.top) / rect.height);
-      return rect.width > 0 && rect.height > 0 && spread > 0.25 && markers.every((marker) => {
+      const xs = positions.map((p) => p.left + p.width / 2);
+      const ys = positions.map((p) => p.top + p.height / 2);
+      const spread = Math.max(
+        (Math.max(...xs) - Math.min(...xs)) / rect.width,
+        (Math.max(...ys) - Math.min(...ys)) / rect.height,
+      );
+      return rect.width > 0 && rect.height > 0 && spread > 0.1 && markers.every((marker) => {
         const p = marker.getBoundingClientRect();
         const x = p.left + p.width / 2, y = p.top + p.height / 2;
         return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
@@ -499,13 +501,11 @@ test("trip map fits the selected route after it is revealed and changed", async 
   await page.locator("button.snap-start").nth(1).click();
   await page.locator('article a[href="/routes/134"]').waitFor();
   await checkBounds();
-  await page.getByText("Edit trip", { exact: false }).click();
   const updated = page.waitForResponse("**/api/plan?*");
   await button(page, "Find trips").click();
   await updated;
   await choosePlan(page);
-  assert.equal(await page.locator(".leaflet-container").count(), 0);
-  await page.getByText("Show trip map", { exact: true }).click();
+  await page.locator(".leaflet-container").waitFor();
   await checkBounds();
 });
 
@@ -525,7 +525,6 @@ test("choosing a recent trip reopens the editor after results", async (t) => {
   const page = await open(t);
   await page.goto(direct);
   await choosePlan(page);
-  await page.getByText("Edit trip", { exact: false }).click();
   await button(page, "Find trips").click();
   await choosePlan(page);
   await page.goto("/plan");
@@ -556,7 +555,6 @@ test("GPS requests keep location out of URLs, caches, sharing and saved trips", 
   }
   assert.equal(await page.evaluate(() => localStorage.getItem("ybs-finder-recent-trips-v1")), null);
   assert.equal(await page.getByRole("button", { name: /Share trip|Trip QR/ }).count(), 0);
-  await page.getByText("Edit trip", { exact: false }).click();
   await button(page, "Choose a stop instead").click();
   await page.getByLabel("From", { exact: true }).waitFor();
 });

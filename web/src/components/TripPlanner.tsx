@@ -48,9 +48,6 @@ export function TripPlanner() {
   const [error, setError] = useState<string | null>(null);
   const [plans, setPlans] = useState<TripPlan[] | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
-  const [showAllPlans, setShowAllPlans] = useState(false);
-  const [formOpen, setFormOpen] = useState(true);
-  const [mapOpen, setMapOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
   const [liveResult, setLiveResult] = useState<{ planId: string; arrival: LiveArrival | null } | null>(null);
   const [recent, setRecent] = useState<RecentTrip[]>([]);
@@ -79,8 +76,6 @@ export function TripPlanner() {
     setError(null);
     setPlans(null);
     setSelectedPlanId(null);
-    setShowAllPlans(false);
-    setMapOpen(false);
     setDetailOpen(false);
     setShareNote(null);
     if (window.location.search) window.history.replaceState(null, "", "/plan");
@@ -121,7 +116,7 @@ export function TripPlanner() {
       sortedPlans.find((p) => p.id === selectedPlanId) ?? sortedPlans[0] ?? null
     );
   }, [sortedPlans, selectedPlanId]);
-  const visiblePlans = !sortedPlans || showAllPlans ? sortedPlans : sortedPlans.slice(0, 3);
+  const visiblePlans = sortedPlans;
 
   useEffect(() => {
     if (offline || !detailOpen) return;
@@ -252,7 +247,6 @@ export function TripPlanner() {
     setLoading(true);
     setError(null);
     setPlans(null);
-    setMapOpen(false);
     try {
       const walk = clampWalkTransferMeters(walkMeters);
       let nextPlans: TripPlan[];
@@ -283,7 +277,6 @@ export function TripPlanner() {
       if (signal.aborted || window.location.pathname !== "/plan") return;
       setPlans(nextPlans);
       window.setTimeout(() => resultsHeading.current?.focus(), 0);
-      if (nextPlans.length) setFormOpen(false);
       const requested = !updateHistory && sort === sortMode ? selectedPlanId : null;
       const match = requested ? nextPlans.find((p) => p.id === requested) : undefined;
       if (requested && !match) setError(t("trip_unavailable"));
@@ -366,16 +359,7 @@ export function TripPlanner() {
   return (
     <div className={`grid min-w-0 items-start gap-4 ${sortedPlans?.length ? "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]" : "mx-auto max-w-2xl"}`}>
       <div className="surface min-w-0 p-4 sm:p-5">
-        <details open={formOpen} onToggle={(event) => setFormOpen(event.currentTarget.open)}>
-        <summary className="cursor-pointer">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="font-[family-name:var(--font-syne)] text-xl font-bold text-ink">{t("trip_planner")}</h1>
-            <span className="text-sm font-bold text-brand">{t("journey_edit")} ↕</span>
-          </div>
-          {!formOpen && to && <span className="mt-1 block text-sm text-ink-soft">
-            {gps ? t("gps_use") : from?.name_en} → {to.name_en}
-          </span>}
-        </summary>
+        <h1 className="font-[family-name:var(--font-syne)] text-xl font-bold text-ink">{t("trip_planner")}</h1>
         <details
           className="mt-3 rounded-2xl border border-amber-200/80 bg-amber-50 px-3 py-2.5"
         >
@@ -556,7 +540,6 @@ export function TripPlanner() {
         {shareNote ? (
           <p className="mt-2 break-all text-xs text-brand">{shareNote}</p>
         ) : null}
-        </details>
         {error ? <p role="alert" className="mt-3 text-sm text-red-700">{error}</p> : null}
       </div>
 
@@ -575,7 +558,6 @@ export function TripPlanner() {
                   onClick={() => {
                     changeOrigin(item.from);
                     setTo(item.to);
-                    setFormOpen(true);
                   }}
                 >
                   <span className="font-semibold text-ink">
@@ -617,12 +599,6 @@ export function TripPlanner() {
                   <span className="mt-2 block text-xs font-bold text-brand">{t(detailOpen && selectedPlan?.id === plan.id ? "journey_selected" : "journey_choose")} →</span>
                 </button>
               ))}
-              {sortedPlans.length > 3 && (
-                <button type="button" onClick={() => setShowAllPlans(!showAllPlans)}
-                  aria-expanded={showAllPlans} className="min-h-11 rounded-xl border border-line font-bold text-brand">
-                  {showAllPlans ? t("journey_less") : t("journey_more", { n: sortedPlans.length })}
-                </button>
-              )}
             </div>
           )}
 
@@ -648,6 +624,12 @@ export function TripPlanner() {
                     ← {t("journey_back")}
                   </button>
                   <h2 ref={detailHeading} tabIndex={-1} className="mb-3 text-lg font-bold">{t("journey_details")}</h2>
+                  {!offline && (
+                    <div className="mb-4">
+                      <TripMap plan={plan} className="h-72 w-full sm:h-96" showLocation />
+                      <p className="mt-2 px-1 text-xs text-ink-soft">{t("map_key")}</p>
+                    </div>
+                  )}
                   {liveArrival && firstRide && (
                     <p role="status" className="mb-3 rounded-xl bg-brand-soft p-3 text-sm font-bold text-brand">
                       {t("live_departure", {
@@ -802,15 +784,6 @@ export function TripPlanner() {
                   )}
                 </ol>
               </article>
-          )}
-          {detailOpen && selectedPlan && !offline && (
-            <details open={mapOpen} onToggle={(event) => setMapOpen(event.currentTarget.open)} className="surface overflow-hidden p-3">
-              <summary className="min-h-11 content-center px-1 text-sm font-bold text-brand">{t("journey_map")}</summary>
-              {mapOpen && <>
-                <TripMap plan={selectedPlan} className="h-64 w-full sm:h-80" />
-                <p className="mt-2 px-1 text-xs text-ink-soft">{t("map_key")}</p>
-              </>}
-            </details>
           )}
         </div>
       ) : null}

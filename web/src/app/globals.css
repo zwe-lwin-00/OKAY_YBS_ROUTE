@@ -183,6 +183,23 @@ html[lang=my] .mobile-nav a { font-size: clamp(10px, 2.7vw, .75rem); }
 .trip-qr:not([open]) { display: none; }
 .trip-qr::backdrop { background: #071d19aa; backdrop-filter: blur(4px); }
 .trip-qr svg { width: 100%; height: auto; }
+.trip-stop-label { background: transparent; border: 0; }
+.trip-stop-point { display: grid !important; place-items: center; }
+.trip-stop-dot {
+  display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem;
+  padding: 0 .2rem; border: 2px solid white; border-radius: 999px; color: white;
+  background: var(--brand); font: 700 .65rem/1 sans-serif; box-shadow: 0 1px 5px #0005;
+}
+.trip-stop-name {
+  display: inline-block; max-width: 6.5rem; margin-left: .2rem; padding: .2rem .35rem;
+  border-radius: .35rem; background: #fffef3ee; color: #10241a;
+  font: 600 .65rem/1.2 sans-serif; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; box-shadow: 0 1px 4px #0002;
+}
+.trip-user-location {
+  display: block; width: 1.35rem; height: 1.35rem; border: 3px solid white;
+  border-radius: 999px; background: #168bff; box-shadow: 0 0 0 8px #168bff33, 0 2px 7px #0005;
+}
 .route-sheet { isolation: isolate; }
 .route-sheet > summary { list-style: none; }
 .route-sheet > summary::-webkit-details-marker { display: none; }

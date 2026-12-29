@@ -3,18 +3,39 @@
 import { useEffect, useMemo, useState } from "react";
 import type { TripPlan } from "@/lib/types";
 import { collectTripPath } from "@/lib/trip-estimate";
+import { useLocale } from "@/lib/i18n";
 
 type TripMapProps = {
   plan: TripPlan;
   className?: string;
+  showLocation?: boolean;
 };
 
-export function TripMap({ plan, className = "" }: TripMapProps) {
+export function TripMap({ plan, className = "", showLocation = false }: TripMapProps) {
+  const { t } = useLocale();
   const [MapView, setMapView] = useState<React.ComponentType<
-    ReturnType<typeof collectTripPath>
+    ReturnType<typeof collectTripPath> & { currentLocation?: [number, number] }
   > | null>(null);
+  const [currentLocation, setCurrentLocation] = useState<[number, number]>();
+  const [locationReady, setLocationReady] = useState(false);
 
   const geometry = useMemo(() => collectTripPath(plan.legs), [plan.legs]);
+
+  useEffect(() => {
+    if (!showLocation || !navigator.geolocation) return;
+    const watch = navigator.geolocation.watchPosition(
+      ({ coords }) => {
+        setCurrentLocation([coords.latitude, coords.longitude]);
+        setLocationReady(true);
+      },
+      () => {
+        setCurrentLocation(undefined);
+        setLocationReady(false);
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 },
+    );
+    return () => navigator.geolocation.clearWatch(watch);
+  }, [showLocation]);
 
   useEffect(() => {
     let cancelled = false;
@@ -48,7 +69,10 @@ export function TripMap({ plan, className = "" }: TripMapProps) {
 
   return (
     <div className={`overflow-hidden rounded-2xl border border-line ${className}`}>
-      <MapView {...geometry} />
+      <MapView {...geometry} currentLocation={currentLocation} />
+      {showLocation && <p className="sr-only" role="status">
+        {t(locationReady ? "map_location_on" : "map_location_off")}
+      </p>}
     </div>
   );
 }
