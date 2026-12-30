@@ -8,8 +8,9 @@ import * as local from "../src/lib/transit-engine";
 import { buildTransferGraph, searchTransfers } from "../src/lib/transfer-search";
 import { collectTripPath, estimatePlan, mapsWalkUrls, nextScheduledDeparture } from "../src/lib/trip-estimate";
 import { etaForPlan, liveEtaProvider } from "../src/lib/eta";
-import { planOptions } from "../src/lib/api-limits";
+import { planOptions, rateLimit } from "../src/lib/api-limits";
 import { addWalkingRoutes, routeWalk } from "../src/lib/walking-router";
+import { ReportCapacityError, __testReportCapacity } from "../src/lib/data-reports";
 
 process.env.YBS_WALK_ROUTER_URL = "";
 
@@ -29,6 +30,30 @@ test("schedule timing uses the next real departure and service window", () => {
     first_departure: "07:00", last_departure: "20:00", headway_minutes: 20, days: ["tue"],
   }, now);
   assert.equal(tomorrow?.departAt.toISOString(), "2026-01-06T00:30:00.000Z");
+});
+
+test("report capacity is explicit rather than silently discarding records", () => {
+  assert.doesNotThrow(() => __testReportCapacity(4999));
+  assert.throws(() => __testReportCapacity(5000), ReportCapacityError);
+});
+
+test("rate limiting trusts the proxy-appended client IP, not spoofed prefixes", () => {
+  const original = process.env.TRUST_PROXY;
+  process.env.TRUST_PROXY = "true";
+  const key = `spoof-${Date.now()}`;
+  try {
+    const first = new Request("http://localhost/api/test", {
+      headers: { "x-forwarded-for": "198.51.100.10, 203.0.113.8" },
+    });
+    const spoofedAgain = new Request("http://localhost/api/test", {
+      headers: { "x-forwarded-for": "198.51.100.99, 203.0.113.8" },
+    });
+    assert.equal(rateLimit(first, { key, limit: 1 }), null);
+    assert.equal(rateLimit(spoofedAgain, { key, limit: 1 })?.status, 429);
+  } finally {
+    if (original === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = original;
+  }
 });
 
 test("live provider rejects malformed data and accepts an operator arrival contract", async () => {
@@ -67,6 +92,7 @@ test("trip ETA explicitly distinguishes scheduled waiting from static estimates"
   assert.equal(estimate.wait_minutes, 10);
   assert.ok(estimate.estimated_minutes > estimatePlan(base, now).estimated_minutes);
   assert.equal(etaForPlan(scheduled, now).source, "schedule");
+  assert.equal(etaForPlan(scheduled, now).depart_at, "2026-01-05T01:10:00.000Z");
   assert.equal(etaForPlan(base, now).source, "static_estimate");
 });
 
@@ -125,6 +151,38 @@ test("routing rejects transfer walks that exceed the selected street-walk limit"
     const result = await addWalkingRoutes([plan], 300);
     assert.deepEqual(result.plans, []);
     assert.equal(result.routedLegs, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (originalUrl === undefined) delete process.env.YBS_WALK_ROUTER_URL;
+    else process.env.YBS_WALK_ROUTER_URL = originalUrl;
+  }
+});
+
+test("street routing refills the requested plan count after over-limit candidates are removed", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalUrl = process.env.YBS_WALK_ROUTER_URL;
+  process.env.YBS_WALK_ROUTER_URL = "https://walk.example";
+  let routeRequests = 0;
+  try {
+    globalThis.fetch = async (input) => {
+      routeRequests++;
+      const url = decodeURIComponent(String(input));
+      const isFirstCandidate = url.includes("16.780298") && url.includes("96.134971");
+      return Response.json({ trip: { legs: [{
+        shape: "kh}d_@azmsvDc@dC",
+        summary: { length: isFirstCandidate ? 0.35 : 0.24, time: 180 },
+        maneuvers: [],
+      }] } });
+    };
+    const result = await planTrips(
+      "maw taw yin@17.1082,96.0742",
+      "than din zay@16.9634,96.0622",
+      { maxTransfers: 1, walkTransferMeters: 300, limit: 1 },
+    );
+    assert.equal(result?.plans.length, 1);
+    assert.ok(result.plans[0].legs.some((leg) =>
+      leg.type === "ride" && leg.slug === "90"));
+    assert.ok(routeRequests > 1);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalUrl === undefined) delete process.env.YBS_WALK_ROUTER_URL;

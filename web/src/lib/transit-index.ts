@@ -74,14 +74,21 @@ export async function searchStopPlaces(query: string, limit = 12) {
 }
 
 export async function planTrips(origin: string | LatLng, to: string, options?: 0 | 1 | 2 | 3 | PlanOptions, limit?: number) {
-  const result = engine.planTrips(await getTransitIndex(), origin, to, options, limit);
-  if (!result) return result;
+  const index = await getTransitIndex();
   const normalized = typeof options === "object" ? options : undefined;
+  const desiredLimit = normalized?.limit ?? limit ?? 8;
+  const batchLimit = Math.min(20, Math.max(desiredLimit, desiredLimit * 3));
+  const routingOptions = normalized
+    ? { ...normalized, limit: batchLimit }
+    : options;
+  const result = engine.planTrips(index, origin, to, routingOptions, batchLimit);
+  if (!result) return result;
   const walking = await addWalkingRoutes(result.plans,
     normalized?.walkTransferMeters ?? 130);
+  const plans = sortPlans(walking.plans, normalized?.sort ?? "balanced").slice(0, desiredLimit);
   return {
     ...result,
-    plans: sortPlans(walking.plans, normalized?.sort ?? "balanced"),
+    plans,
     meta: { routed_walk_legs: walking.routedLegs },
   };
 }

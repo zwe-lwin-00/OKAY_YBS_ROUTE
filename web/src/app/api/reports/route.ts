@@ -22,6 +22,12 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     console.error("Could not save data report", error);
+    if (error instanceof Error && "code" in error && error.code === "REPORT_CAPACITY_REACHED") {
+      return NextResponse.json(
+        { error: "Report storage is full. The operator must export and archive existing reports." },
+        { status: 507, headers: { "Retry-After": "3600" } },
+      );
+    }
     return NextResponse.json({ error: "Could not save report" }, { status: 503 });
   }
 }

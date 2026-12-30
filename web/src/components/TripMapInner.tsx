@@ -161,7 +161,12 @@ export function TripMapInner({ ridePaths, transfers, walks, start, end, currentL
       <FitBounds points={allPoints} />
       <TrackZoom onChange={setZoom} />
       <div className="map-toolbox" role="group" aria-label="Trip map tools">
-        <button type="button" aria-pressed={showAllStops} onClick={() => setShowAllStops(!showAllStops)}>
+        <button type="button" aria-pressed={showAllStops}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setShowAllStops(!showAllStops);
+          }}>
           {t(showAllStops ? "map_selected_stops" : "map_all_stops")}
         </button>
         {showAllStops && <input type="search" value={stopQuery}
@@ -170,18 +175,36 @@ export function TripMapInner({ ridePaths, transfers, walks, start, end, currentL
         {onSelectStop && <>
           <span>{t("map_choose")}</span>
           <button type="button" aria-pressed={selectionRole === "from"}
-            onClick={() => setSelectionRole("from")}>{t("origin")}</button>
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setSelectionRole("from");
+            }}>{t("origin")}</button>
           <button type="button" aria-pressed={selectionRole === "to"}
-            onClick={() => setSelectionRole("to")}>{t("destination")}</button>
+            onPointerDown={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              setSelectionRole("to");
+            }}>{t("destination")}</button>
         </>}
         {showAllStops && stopQuery.trim() && visibleMapStops.length > 0 && (
           <div className="map-stop-results" aria-label={t("map_search_stops")}>
             {visibleMapStops.slice(0, 8).map((stop) => (
-              <button key={stop.id} type="button" onClick={() => onSelectStop?.(stop, selectionRole)}>
+              onSelectStop ? <button key={stop.id} type="button"
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onSelectStop(stop, selectionRole);
+                }}>
                 <span>{stop.name_en}</span>
                 <small>{stop.name_mm}</small>
                 <em>{stop.routes.slice(0, 6).map((route) => route.bus_line).join(" · ")}</em>
-              </button>
+              </button> : <a key={stop.id} className="map-stop-result"
+                href={`/stops?id=${encodeURIComponent(stop.short_id ?? stop.id)}`}>
+                <span>{stop.name_en}</span>
+                <small>{stop.name_mm}</small>
+                <em>{stop.routes.slice(0, 6).map((route) => route.bus_line).join(" · ")}</em>
+              </a>
             ))}
           </div>
         )}

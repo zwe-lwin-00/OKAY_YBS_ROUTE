@@ -40,3 +40,31 @@ test("admin rejects a different line, a stale count or an invalid turnaround", a
     assert.equal(validateRoute({ ...data, ...edit }, summary).success, false);
   }
 });
+
+test("admin schedule validation rejects malformed timing and accepts a complete timetable", async () => {
+  const loaded = await getRouteBySlug("100");
+  assert.ok(loaded);
+  const { summary, data } = loaded;
+  for (const schedule of [
+    { departures: ["99:99"] },
+    { first_departure: "07:00", last_departure: "06:00", headway_minutes: 15 },
+    { first_departure: "07:00", last_departure: "20:00", headway_minutes: -1 },
+    { first_departure: "07:00", last_departure: "20:00", headway_minutes: 15, days: ["funday"] },
+    { departures: ["07:00", "07:00"] },
+    { first_departure: "07:00" },
+  ]) {
+    assert.equal(validateRoute({ ...data, schedule }, summary).success, false, JSON.stringify(schedule));
+  }
+  const valid = validateRoute({
+    ...data,
+    schedule: {
+      first_departure: "07:00", last_departure: "20:00",
+      headway_minutes: 20, days: ["mon", "tue", "wed", "thu", "fri"],
+    },
+  }, summary);
+  assert.equal(valid.success, true);
+  const explicit = validateRoute({
+    ...data, schedule: { departures: ["07:00", "07:20"], days: ["daily"] },
+  }, summary);
+  assert.equal(explicit.success, true);
+});

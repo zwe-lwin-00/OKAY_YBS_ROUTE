@@ -1,6 +1,8 @@
 import type { TransitRoute } from "./transit-engine";
 
 const CACHE = "ybs-offline-v1";
+const POINTER_CACHE = "ybs-offline-pointer";
+const POINTER = "/offline-active-cache";
 const DATA = "/api/offline";
 const MANIFEST = "/offline-assets.json";
 
@@ -37,24 +39,16 @@ export function validatePack(pack: OfflinePack) {
 }
 
 export async function readPack() {
-  const cached = await caches.match(DATA, { cacheName: CACHE });
+  const pointer = await caches.match(POINTER, { cacheName: POINTER_CACHE });
+  const activeName = pointer ? await pointer.text() : CACHE;
+  const cached = await caches.match(DATA, { cacheName: activeName });
   return cached ? validatePack(await cached.json()) : null;
 }
 
 export async function offlineAssetKeys() {
-  const cache = await caches.open(CACHE);
+  const pointer = await caches.match(POINTER, { cacheName: POINTER_CACHE });
+  const cache = await caches.open(pointer ? await pointer.text() : CACHE);
   return (await cache.keys()).map((request) => request.url);
-}
-
-async function pruneAssets(cache: Cache, keep: Set<string>) {
-  const keepRequests = new Set([...keep].map((url) => new Request(url, { cache: "no-store" }).url));
-  const requests = await cache.keys();
-  const stale = requests.filter((request) => {
-    const url = new URL(request.url);
-    return url.pathname.startsWith("/_next/static/") && !keepRequests.has(request.url);
-  });
-  await Promise.all(stale.map((request) => cache.delete(request)));
-  return stale.length;
 }
 
 export async function downloadPack() {
@@ -75,7 +69,9 @@ export async function downloadPack() {
   const response = await fetch(DATA, { cache: "no-store" });
   if (!response.ok) throw new Error(`Offline download failed (${response.status})`);
   const pack = validatePack(await response.clone().json());
-  const cache = await caches.open(CACHE);
+  const generation = `ybs-offline-gen-${pack.savedAt}`;
+  await caches.delete(generation);
+  const cache = await caches.open(generation);
   // Install immutable assets first so a failed refresh leaves the previous shell usable.
   await cache.addAll([...assets, "/icon.svg", "/manifest.webmanifest"]);
   // Next preloads only some font subsets. Include the others used by Myanmar and Latin text.
@@ -92,9 +88,19 @@ export async function downloadPack() {
   }
   await cache.addAll([...fonts]);
   await cache.put("/offline", shell);
-  await cache.put(DATA, response);
   const assetsToKeep = new Set([...assets, ...fonts].map((url) => new URL(url, location.origin).href));
   await cache.put(MANIFEST, Response.json({ savedAt: pack.savedAt, assets: [...assetsToKeep] }));
-  const removedAssets = await pruneAssets(cache, assetsToKeep);
+  await cache.put(DATA, response);
+
+  const pointerCache = await caches.open(POINTER_CACHE);
+  await pointerCache.put(POINTER, new Response(generation, {
+    headers: { "Cache-Control": "no-store" },
+  }));
+  const oldCaches = (await caches.keys())
+    .filter((name) => (name === CACHE || name.startsWith("ybs-offline-gen-")) && name !== generation);
+  let removedAssets = 0;
+  for (const name of oldCaches) {
+    if (await caches.delete(name)) removedAssets++;
+  }
   return { ...pack, removedAssets };
 }

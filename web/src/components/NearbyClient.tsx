@@ -94,7 +94,7 @@ export function NearbyClient() {
             ? t("loading")
             : t("nearby_stops")}
         </button>
-        {error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}
+        {error ? <p role="alert" aria-live="assertive" className="mt-3 text-sm text-red-700">{error}</p> : null}
       </div>
 
       {status === "loading" || status === "locating" ? (
@@ -105,7 +105,7 @@ export function NearbyClient() {
 
       {status === "ready" ? (
         results.length ? (
-          <div className="mt-5 overflow-hidden surface-quiet px-3 backdrop-blur">
+          <div className="mt-5 overflow-hidden surface-quiet px-3 backdrop-blur" aria-live="polite" aria-label={t("nearby_stops")}>
             {results.map((stop) => (
               <article
                 key={stop.id}

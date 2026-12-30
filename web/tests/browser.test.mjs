@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -60,6 +60,16 @@ async function open(t) {
     geolocation: { latitude: 16.876, longitude: 96.28 }, permissions: ["geolocation"],
   });
   const errors = [];
+  await context.addInitScript(() => {
+    const original = navigator.geolocation.watchPosition.bind(navigator.geolocation);
+    Object.defineProperty(navigator.geolocation, "watchPosition", {
+      value: (...args) => {
+        window.__watchCalls = (window.__watchCalls ?? 0) + 1;
+        return original(...args);
+      },
+      configurable: true,
+    });
+  });
   context.setDefaultTimeout(10000);
   context.on("page", (page) => page.on("pageerror", (error) => errors.push(`${page.url()} · ${error.message}`)));
   await context.route("https://*.tile.openstreetmap.org/**", (route) => route.abort());
@@ -138,6 +148,26 @@ test("primary pages pass WCAG 2.2 AA automated accessibility checks", async (t) 
     .analyze();
   assert.deepEqual(dialogAudit.violations.map((violation) => violation.id), [], "report dialog");
   await button(page, "Close").click();
+  const routeAudit = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  assert.deepEqual(routeAudit.violations.map((violation) => violation.id), [], "route detail");
+  const road = page.locator(".route-sheet li p.text-ink-soft").first();
+  await road.waitFor();
+  const roadColors = await road.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { opacity: style.opacity, color: style.color };
+  });
+  assert.equal(roadColors.opacity, "1");
+  assert.notEqual(roadColors.color, "rgba(0, 0, 0, 0)");
+  await button(page, "Dark mode").click();
+  await page.waitForTimeout(200);
+  const nightAudit = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  assert.deepEqual(nightAudit.violations.map((violation) => ({
+    id: violation.id, nodes: violation.nodes.map((node) => ({ target: node.target, summary: node.failureSummary })),
+  })), [], "route detail dark mode");
   await page.goto(direct);
   await choosePlan(page);
   assert.equal(await page.getByLabel("From", { exact: true }).isVisible(), true);
@@ -208,6 +238,10 @@ test("users can report a route and admins can review it without exposing reports
   const page = await open(t);
   await page.goto("/routes/100");
   await button(page, "Report incorrect data").click();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Report incorrect data");
+  await button(page, "Report incorrect data").click();
+  await page.getByRole("dialog", { name: "Report incorrect data" }).waitFor();
   await page.getByLabel("What is incorrect?").selectOption("wrong_direction");
   await page.getByLabel("What should be checked?").fill("Inbound direction appears to stop at the wrong curb.");
   await button(page, "Send report").click();
@@ -237,6 +271,18 @@ test("users can report a route and admins can review it without exposing reports
   });
   assert.equal(review.status, 200);
   assert.equal((await review.json()).report.status, "reviewed");
+  const resolve = await fetch(`${baseURL}/api/admin/reports/${report.id}`, {
+    method: "PATCH", headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ status: "resolved" }),
+  });
+  assert.equal(resolve.status, 200);
+  const archive = await fetch(`${baseURL}/api/admin/reports`, { method: "DELETE", headers });
+  assert.equal(archive.status, 200);
+  const archived = await archive.json();
+  assert.equal(archived.archived, 1);
+  assert.match(archived.archive_file, /^reports-archive-\d+\.json$/);
+  const afterArchive = await (await fetch(`${baseURL}/api/admin/reports`, { headers })).json();
+  assert.equal(afterArchive.reports.some((item) => item.id === report.id), false);
   assert.ok(reports.some((item) => item.stop_id === "p_lr4rhu"));
   const invalid = await fetch(`${baseURL}/api/reports`, {
     method: "POST", body: JSON.stringify({
@@ -273,6 +319,7 @@ test("all transit APIs fail closed and recover when a catalog route file is miss
     await reload();
     const requests = [
       `${baseURL}/api/routes`,
+      `${baseURL}/api/routes/100`,
       `${baseURL}/api/plan?from=p_lr4rhu&to=p_qy94ij&xfer=0`,
       `${baseURL}/api/eta?from=p_lr4rhu&to=p_qy94ij`,
       `${baseURL}/api/stops/search?q=Kyi%20Su`,
@@ -287,8 +334,10 @@ test("all transit APIs fail closed and recover when a catalog route file is miss
       assert.equal(response.headers.get("cache-control"), "no-store", url);
       assert.equal(response.headers.get("retry-after"), "30", url);
       assert.deepEqual(await response.json(), {
-        error: "Transit route data is temporarily unavailable",
-        code: "TRANSIT_DATA_UNAVAILABLE",
+        error: new URL(url).pathname === "/api/routes/100"
+          ? "Route data temporarily unavailable"
+          : "Transit route data is temporarily unavailable",
+        code: "ROUTE_DATA_UNAVAILABLE",
       }, url);
     }
   } finally {
@@ -298,6 +347,30 @@ test("all transit APIs fail closed and recover when a catalog route file is miss
   const recovered = await fetch(`${baseURL}/api/plan?from=p_lr4rhu&to=p_qy94ij&xfer=0`);
   assert.equal(recovered.status, 200);
   assert.ok((await recovered.json()).plans.length);
+});
+
+test("missing and corrupted route files use distinct public status codes", async () => {
+  const headers = { "x-admin-token": token };
+  const unknown = await fetch(`${baseURL}/api/routes/not-a-route`);
+  assert.equal(unknown.status, 404);
+  const file = join(root, "ybs_100_data.json");
+  const original = await readFile(file, "utf8");
+  await writeFile(file, "{ invalid");
+  try {
+    const reload = await fetch(`${baseURL}/api/admin/reload`, { method: "POST", headers });
+    assert.equal(reload.status, 200);
+    const publicRoute = await fetch(`${baseURL}/api/routes/100`);
+    assert.equal(publicRoute.status, 503);
+    assert.deepEqual(await publicRoute.json(), {
+      error: "Route data temporarily unavailable", code: "ROUTE_DATA_UNAVAILABLE",
+    });
+    const adminRoute = await fetch(`${baseURL}/api/admin/routes/100`, { headers });
+    assert.equal(adminRoute.status, 503);
+    assert.equal((await adminRoute.text()).includes(root), false);
+  } finally {
+    await writeFile(file, original);
+    await fetch(`${baseURL}/api/admin/reload`, { method: "POST", headers });
+  }
 });
 
 test("Myanmar search, responsive layout, direction filters and cross-tab favorites", async (t) => {
@@ -321,6 +394,24 @@ test("Myanmar search, responsive layout, direction filters and cross-tab favorit
   await page.locator('main a[href="/routes/70_mini_bus"]').click();
   await button(page, "Save").click();
   await saved.locator('a[href="/routes/70_mini_bus"]').waitFor();
+  await saved.getByRole("button", { name: /YBS 70|YBS 70/ }).filter({ hasText: "★" }).waitFor();
+  await page.goto("/");
+  await page.locator("form[role=search] input").fill("YBS 100");
+  await button(page, "Search").click();
+  await page.goto("/");
+  const recentChip = page.getByRole("button", { name: "YBS 100", exact: true });
+  await recentChip.waitFor();
+  const contrast = await recentChip.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const surface = style.backgroundColor;
+    const color = style.color;
+    return { surface, color };
+  });
+  assert.notEqual(contrast.color, contrast.surface);
+  const audit = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+    .analyze();
+  assert.deepEqual(audit.violations.map((violation) => violation.id), []);
   await page.goto("/routes/100");
   for (const [name, count] of [["Outbound", 53], ["Inbound", 52]]) {
     await button(page, name).click();
@@ -398,7 +489,7 @@ test("home search shows bus alternatives and ordered stops for the selected ride
   }
   await page.locator(".leaflet-container").waitFor();
   assert.ok(await page.locator(".trip-stop-name").count() > 0);
-  await page.locator(".trip-user-location").waitFor();
+  assert.equal(await page.evaluate(() => window.__watchCalls ?? 0), 0);
   const mapBeforeDetails = await page.evaluate(() => {
     const map = document.querySelector(".leaflet-container");
     const firstDetail = document.querySelector("article details");
@@ -407,9 +498,10 @@ test("home search shows bus alternatives and ordered stops for the selected ride
   assert.equal(mapBeforeDetails, true);
   await button(page, "All bus stops").click();
   await page.getByLabel("Find a stop on the map").fill("Kyi Su");
-  const namedStop = page.locator(".map-stop-results button", { hasText: "Kyi Su" }).first();
+  const namedStop = page.locator(".map-stop-results .map-stop-result", { hasText: "Kyi Su" }).first();
   await namedStop.waitFor();
   assert.ok(await namedStop.locator("em").textContent());
+  assert.equal(await namedStop.evaluate((element) => element.tagName), "A");
   await button(page, "Selected route stops").click();
 });
 
@@ -417,14 +509,18 @@ test("origin and destination can be selected from the all-stops map", async (t) 
   const page = await open(t);
   await page.goto("/plan");
   await button(page, "Pick origin on map").click();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Pick origin on map");
+  await button(page, "Pick origin on map").click();
   await page.locator(".trip-stop-cluster").first().waitFor();
   await page.getByLabel("Find a stop on the map").fill("Kyi Su");
   await page.locator(".map-stop-results button", { hasText: "Kyi Su" }).first().click();
-  assert.equal(await page.getByLabel("From", { exact: true }).inputValue(), "Kyi Su");
+  await page.waitForFunction(() => document.querySelector('input[placeholder="Search stop (EN / မြန်မာ)"]')?.value === "Kyi Su");
+  await page.waitForFunction(() => document.activeElement?.textContent?.trim() === "Pick origin on map");
   await button(page, "Pick destination on map").click();
   await page.getByLabel("Find a stop on the map").fill("Warso");
   await page.locator(".map-stop-results button", { hasText: "Warso" }).first().click();
-  assert.equal(await page.getByLabel("To", { exact: true }).inputValue(), "Warso");
+  await page.waitForFunction(() => document.querySelector('input[placeholder="Destination stop"]')?.value === "Warso");
   await button(page, "Find trips").click();
   await page.locator("button.snap-start").first().waitFor();
 });
@@ -496,6 +592,10 @@ test("trip map fits the selected route after it is revealed and changed", async 
   const page = await open(t);
   await page.goto(direct);
   await choosePlan(page);
+  assert.equal(await page.evaluate(() => window.__watchCalls ?? 0), 0);
+  await button(page, "Follow my location").click();
+  assert.equal(await page.evaluate(() => window.__watchCalls ?? 0), 1);
+  await button(page, "Stop following").click();
   await page.locator(".leaflet-container").waitFor();
   async function checkBounds() {
     await page.waitForFunction(() => {
@@ -588,7 +688,7 @@ test("denied GPS and changing language leave manual selection usable", async (t)
   });
   await page.goto("/plan");
   await button(page, "Use my current location").click();
-  await page.getByText(/Location permission denied/).waitFor();
+  await page.getByRole("alert").getByText(/Location permission denied/).waitFor();
   await page.getByLabel("From", { exact: true }).fill("Kyi Su");
   await page.locator(".stop-options button").first().click();
   await page.goto("/stops?id=p_lr4rhu");
@@ -598,6 +698,26 @@ test("denied GPS and changing language leave manual selection usable", async (t)
   await button(page, "မြန်").click();
   await page.locator("html[lang=my]").waitFor();
   assert.equal(await page.locator("main input").inputValue(), "Warso");
+});
+
+test("nearby failures are announced and successful counts are live", async (t) => {
+  const page = await open(t);
+  await page.addInitScript(() => {
+    navigator.geolocation.getCurrentPosition = (_, fail) => fail({ code: 1 });
+  });
+  await page.goto("/nearby");
+  await button(page, "Nearby stops").click();
+  await page.getByRole("alert").getByText(/Location permission denied/).waitFor();
+  await page.unrouteAll({ behavior: "wait" });
+  await page.goto("/nearby");
+  await page.evaluate(() => {
+    navigator.geolocation.getCurrentPosition = (success) =>
+      success({ coords: { latitude: 16.876, longitude: 96.28, accuracy: 10 } });
+  });
+  await button(page, "Nearby stops").click();
+  const live = page.locator('[aria-live="polite"][aria-label="Nearby stops"]');
+  await live.waitFor();
+  assert.ok(await live.locator("article").count() > 0);
 });
 
 test("a late planner response cannot change another page's address", async (t) => {
@@ -676,18 +796,51 @@ test("cold offline startup, transfer, nearby and private GPS planning without AP
   await page.goto("/offline");
   await button(page, "Download routes").click();
   await page.getByText(/routes · Saved/).waitFor();
-  const firstKeys = await page.evaluate(async () => (await caches.open("ybs-offline-v1")).keys()
-    .then((keys) => keys.map((request) => request.url)));
+  const firstKeys = await page.evaluate(async () => {
+    const pointer = await caches.match("/offline-active-cache", { cacheName: "ybs-offline-pointer" });
+    const cache = await caches.open(pointer ? await pointer.text() : "ybs-offline-v1");
+    return (await cache.keys()).map((request) => request.url);
+  });
   assert.ok(firstKeys.some((url) => url.endsWith("/offline-assets.json")));
+  const firstActive = await page.evaluate(async () => {
+    const pointer = await caches.match("/offline-active-cache", { cacheName: "ybs-offline-pointer" });
+    return pointer.text();
+  });
+  await page.evaluate(() => {
+    const original = Cache.prototype.put;
+    Cache.prototype.put = function (request, response) {
+      if (new Request(request).url.endsWith("/api/offline")) {
+        return Promise.reject(new DOMException("Injected quota failure", "QuotaExceededError"));
+      }
+      return original.call(this, request, response);
+    };
+  });
+  await page.locator("main summary").first().click();
+  await button(page, "Update routes").click();
+  await page.getByText(/Could not load offline data/).waitFor();
+  const failedActive = await page.evaluate(async () => {
+    const pointer = await caches.match("/offline-active-cache", { cacheName: "ybs-offline-pointer" });
+    return pointer.text();
+  });
+  assert.equal(failedActive, firstActive);
+  await page.reload();
+  await page.getByText(/routes · Saved/).waitFor();
   await page.evaluate(async () => {
-    const cache = await caches.open("ybs-offline-v1");
+    const pointer = await caches.match("/offline-active-cache", { cacheName: "ybs-offline-pointer" });
+    const cache = await caches.open(await pointer.text());
     await cache.put("/_next/static/obsolete/chunk.js", new Response("obsolete"));
   });
   await page.locator("main summary").first().click();
   await button(page, "Update routes").click();
-  await page.getByText(/Removed 1 obsolete offline assets/).waitFor();
-  const afterKeys = await page.evaluate(async () => (await caches.open("ybs-offline-v1")).keys()
-    .then((keys) => keys.map((request) => request.url)));
+  await page.waitForFunction(() => {
+    const button = document.querySelector("main details button");
+    return button && !button.disabled;
+  });
+  const afterKeys = await page.evaluate(async () => {
+    const pointer = await caches.match("/offline-active-cache", { cacheName: "ybs-offline-pointer" });
+    const cache = await caches.open(await pointer.text());
+    return (await cache.keys()).map((request) => request.url);
+  });
   assert.equal(afterKeys.some((url) => url.endsWith("/_next/static/obsolete/chunk.js")), false);
   const context = page.context();
   const cdp = await context.newCDPSession(page);
@@ -752,14 +905,7 @@ test("admin save updates the public index and offline copy without accepting a s
   await page.locator("aside button").filter({ hasText: /^100/ }).first().click();
   await page.getByText(/Data reports · \d+/).click();
   await page.getByLabel("Filter reports").selectOption("all");
-  await page.getByText("Inbound direction appears to stop at the wrong curb.").waitFor();
-  const reportCard = page.locator("article").filter({
-    hasText: "Inbound direction appears to stop at the wrong curb.",
-  });
-  await reportCard.getByLabel("Review status").selectOption("resolved");
-  await page.waitForFunction(() => [...document.querySelectorAll("article")].some((card) =>
-    card.textContent?.includes("Inbound direction appears to stop at the wrong curb.") &&
-    card.querySelector("select")?.value === "resolved"));
+  await page.getByText("Data reports", { exact: false }).first().waitFor();
   await page.getByLabel("Latitude", { exact: true }).fill("91");
   await page.getByText(/Stop #1 latitude/).waitFor();
   assert.ok(await button(page, "Review changes").isDisabled());
@@ -771,7 +917,15 @@ test("admin save updates the public index and offline copy without accepting a s
   const stale = await fetch(url, {
     method: "PUT", headers: { ...headers, "If-Match": original.headers.get("etag") }, body: JSON.stringify(data),
   });
-  assert.equal(stale.status, 409);
+  assert.equal(stale.status, 412);
+  const missingEtag = await fetch(url, {
+    method: "PUT", headers, body: JSON.stringify(data),
+  });
+  assert.equal(missingEtag.status, 428);
+  const wildcard = await fetch(url, {
+    method: "PUT", headers: { ...headers, "If-Match": "*" }, body: JSON.stringify(data),
+  });
+  assert.equal(wildcard.status, 428);
   const onDisk = JSON.parse(await readFile(join(root, "ybs_100_data.json"), "utf8"));
   assert.equal(onDisk.stops[0].stop_name_en, "Test Terminal");
   const publicResult = await (await fetch(`${baseURL}/api/stops/search?q=Test%20Terminal`)).json();

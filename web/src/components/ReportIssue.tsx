@@ -70,7 +70,11 @@ export function ReportIssue({ routeSlug, stopId, stopIndex }: Props) {
       <button ref={triggerRef} type="button" className="min-h-11 rounded-full border border-line bg-white px-3 text-xs font-bold text-ink-soft"
         onClick={open}>{t("report_issue")}</button>
       {visible && <dialog ref={dialog} className="surface w-[min(92vw,32rem)] p-5 backdrop:backdrop-blur-sm"
-        aria-label={t("report_issue")}>
+        aria-label={t("report_issue")}
+        onCancel={(event) => {
+          event.preventDefault();
+          close();
+        }}>
         <h2 className="text-lg font-bold">{t("report_title")}</h2>
         <p className="mt-1 text-sm text-ink-soft">{t("report_privacy")}</p>
         {done ? (

@@ -47,6 +47,7 @@ export function etaForPlan(plan: TripPlan, now = new Date()): EtaSnapshot {
     eta.source = "schedule";
     eta.confidence = "medium";
     eta.note = "Schedule-derived estimate including the next expected boarding time";
+    if (estimate.depart_at) eta.depart_at = estimate.depart_at.toISOString();
   }
   return eta;
 }

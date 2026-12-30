@@ -127,9 +127,12 @@ export function AdminEditor() {
       headers: { "x-admin-token": token.trim(), ...options.headers },
     });
     if (!response.ok) {
-      const message = response.headers.get("content-type")?.includes("application/json")
-        ? (await response.json()).error : null;
-      throw new Error(message || `HTTP ${response.status}`);
+    const message = response.headers.get("content-type")?.includes("application/json")
+      ? (await response.json()).error : null;
+    if (response.status === 412 || response.status === 409) {
+      throw new Error(`${message || "Route changed"} — ${t("admin_reopen")}`);
+    }
+    throw new Error(message || `HTTP ${response.status}`);
     }
     return response;
   }

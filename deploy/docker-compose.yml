@@ -9,13 +9,14 @@ services:
     container_name: okayselling-web
     restart: unless-stopped
     ports:
-      - "3080:3000"
+      - "127.0.0.1:3080:3000"
     environment:
       - NODE_ENV=production
       - ADMIN_TOKEN=${ADMIN_TOKEN:?set a strong ADMIN_TOKEN}
       # Explicit opt-in for /admin UI on public servers (APIs still token-gated).
       - ADMIN_UI_ENABLED=${ADMIN_UI_ENABLED:-false}
       - YBS_DATA_ROOT=/repo
+      - TRUST_PROXY=true
       - YBS_WALK_ROUTER_URL=${YBS_WALK_ROUTER_URL:-https://valhalla1.openstreetmap.de}
       - YBS_LIVE_ETA_URL=${YBS_LIVE_ETA_URL:-}
       - YBS_LIVE_ETA_TOKEN=${YBS_LIVE_ETA_TOKEN:-}

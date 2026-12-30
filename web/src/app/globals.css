@@ -92,6 +92,12 @@ body {
   background: #e4efe9;
   border-radius: var(--radius);
 }
+.route-map-dot, .route-map-end {
+  display: block; width: 12px; height: 12px; margin: 8px;
+  border-radius: 999px; border: 2px solid white; box-shadow: 0 2px 8px #0004;
+}
+.route-map-dot { background: #0b6b52; }
+.route-map-end { background: #f0a202; }
 
 .night {
   color-scheme: dark;
@@ -116,6 +122,9 @@ body {
 .night [class*="text-amber-9"] { color: #ffe1a3; }
 .night .text-red-700 { color: #ffaca4; }
 .night .bg-brand.text-white { color: #08221b; }
+.night .bg-brand-soft.text-brand { color: #b8f5de; }
+.night .inline-flex.min-h-10:not(.bg-accent) { color: var(--ink); }
+.night .bg-ink.text-white { background: var(--brand); color: #08221b; }
 .night .leaflet-tile-pane { filter: brightness(.8) saturate(.8); }
 .large-type { font-size: 118.75%; }
 .app-shell { overflow-wrap: anywhere; }
@@ -213,6 +222,10 @@ html[lang=my] .mobile-nav a { font-size: clamp(10px, 2.7vw, .75rem); }
   display: flex; flex-wrap: wrap; gap: .35rem; padding: .4rem; border-radius: .8rem;
   background: #fffffff2; box-shadow: 0 3px 12px #0003;
 }
+.map-location-actions {
+  display: flex; flex-wrap: wrap; gap: .4rem; padding: .5rem;
+  border-bottom: 1px solid var(--line); background: var(--bg-elevated);
+}
 .map-toolbox button {
   min-height: 2rem; padding: .25rem .55rem; border-radius: .55rem;
   color: #10241a; background: #e4f2ec; font-size: .7rem; font-weight: 700;
@@ -228,11 +241,11 @@ html[lang=my] .mobile-nav a { font-size: clamp(10px, 2.7vw, .75rem); }
   flex-basis: 100%; max-height: 11rem; overflow: auto; border-radius: .65rem;
   background: white; box-shadow: 0 2px 10px #0002;
 }
-.map-stop-results button {
+.map-stop-results button, .map-stop-results a.map-stop-result {
   display: grid; width: 100%; min-height: 3rem; padding: .5rem .65rem; border-radius: 0;
   border-bottom: 1px solid #0001; text-align: left; background: white;
 }
-.map-stop-results button:last-child { border-bottom: 0; }
+.map-stop-results button:last-child, .map-stop-results a.map-stop-result:last-child { border-bottom: 0; }
 .map-stop-results span { font-size: .78rem; color: #10241a; }
 .map-stop-results small { color: #5a6f64; font-weight: 500; }
 .map-stop-results em { color: #0c6b52; font-size: .65rem; font-style: normal; }

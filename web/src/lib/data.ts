@@ -48,14 +48,30 @@ export async function getRouteBySlug(
   if (cached && !fresh) return { summary, data: cached };
 
   const filePath = path.join(DATA_ROOT, slugToDataFile(slug));
+  let raw: string;
   try {
-    const raw = await fs.readFile(filePath, "utf8");
-    const data = JSON.parse(raw) as RouteData;
-    if (!fresh) routeCache.set(slug, data);
-    return { summary, data };
+    raw = await fs.readFile(filePath, "utf8");
   } catch (error) {
     console.error("Could not read route", slug, error);
-    return null;
+    throw new RouteDataError(slug, "unreadable", error);
+  }
+  let data: RouteData;
+  try {
+    data = JSON.parse(raw) as RouteData;
+  } catch (error) {
+    console.error("Could not parse route", slug, error);
+    throw new RouteDataError(slug, "invalid", error);
+  }
+  if (!fresh) routeCache.set(slug, data);
+  return { summary, data };
+}
+
+export class RouteDataError extends Error {
+  readonly code = "ROUTE_DATA_UNAVAILABLE";
+  constructor(readonly slug: string, readonly reason: "unreadable" | "invalid", options?: unknown) {
+    super(`Route ${slug} is ${reason}`);
+    this.name = "RouteDataError";
+    this.cause = options;
   }
 }
 
@@ -78,14 +94,18 @@ export function routeRevision(data: RouteData) {
 
 const writing = new Set<string>();
 
-export async function writeRouteData(slug: string, data: RouteData, revision: string | null) {
-  if (writing.has(slug)) return false;
+export type RouteWriteResult = "written" | "busy" | "conflict" | "not_found";
+
+export async function writeRouteData(slug: string, data: RouteData, revision: string): Promise<RouteWriteResult> {
+  if (!revision) return "conflict";
+  if (writing.has(slug)) return "busy";
   writing.add(slug);
   const filePath = path.join(DATA_ROOT, slugToDataFile(slug));
   const temp = `${filePath}.${randomUUID()}.tmp`;
   try {
     const current = await getRouteBySlug(slug, true);
-    if (!current || (revision !== null && routeRevision(current.data) !== revision)) return false;
+    if (!current) return "not_found";
+    if (routeRevision(current.data) !== revision) return "conflict";
     try {
       await fs.writeFile(temp, `${JSON.stringify(data, null, 2)}\n`, { flag: "wx" });
       await fs.rename(temp, filePath);
@@ -93,7 +113,7 @@ export async function writeRouteData(slug: string, data: RouteData, revision: st
       await fs.rm(temp, { force: true });
     }
     routeCache.delete(slug);
-    return true;
+    return "written";
   } finally {
     writing.delete(slug);
   }

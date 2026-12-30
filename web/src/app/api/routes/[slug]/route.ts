@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getRouteBySlug } from "@/lib/data";
+import { getRouteBySlug, RouteDataError } from "@/lib/data";
 
 export async function GET(
   _request: Request,
@@ -13,9 +13,14 @@ export async function GET(
     }
     return NextResponse.json(result.data);
   } catch (error) {
+    const unavailable = error instanceof RouteDataError ||
+      (typeof error === "object" && error !== null && "code" in error &&
+       error.code === "ROUTE_DATA_UNAVAILABLE");
     return NextResponse.json(
-      { error: "Failed to load route", detail: String(error) },
-      { status: 500 },
+      { error: unavailable ? "Route data temporarily unavailable" : "Failed to load route",
+        ...(unavailable && { code: "ROUTE_DATA_UNAVAILABLE" }) },
+      { status: unavailable ? 503 : 500,
+        ...(unavailable && { headers: { "Retry-After": "30", "Cache-Control": "no-store" } }) },
     );
   }
 }

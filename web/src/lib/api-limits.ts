@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isIP } from "node:net";
 import { z } from "zod";
 import { clampWalkTransferMeters } from "./trip-estimate";
 import type { PlanOptions } from "./types";
@@ -56,6 +57,19 @@ type Bucket = { count: number; resetAt: number };
 
 const buckets = new Map<string, Bucket>();
 
+function forwardedClientIp(request: Request): string {
+  if (process.env.TRUST_PROXY !== "true") return "direct";
+  const chain = (request.headers.get("x-forwarded-for") ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+  for (let index = chain.length - 1; index >= 0; index--) {
+    if (isIP(chain[index])) return chain[index];
+  }
+  const realIp = request.headers.get("x-real-ip")?.trim();
+  return realIp && isIP(realIp) ? realIp : "proxy-unknown";
+}
+
 /** Best-effort in-memory rate limit (per process). */
 export function rateLimit(
   request: Request,
@@ -65,10 +79,7 @@ export function rateLimit(
     windowMs = 60_000,
   }: { key: string; limit?: number; windowMs?: number },
 ): NextResponse | null {
-  const ip =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "unknown";
+  const ip = forwardedClientIp(request);
   const bucketKey = `${key}:${ip}`;
   const now = Date.now();
   let bucket = buckets.get(bucketKey);

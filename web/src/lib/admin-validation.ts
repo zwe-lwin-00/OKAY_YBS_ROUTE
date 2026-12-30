@@ -1,6 +1,15 @@
 import { z } from "zod";
 import type { RouteSummary } from "./types";
 
+const timeString = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Use HH:mm (00:00–23:59)");
+const serviceDay = z.enum(["mon", "tue", "wed", "thu", "fri", "sat", "sun", "daily", "everyday", "all"]);
+
+function minutes(value: string | null | undefined) {
+  if (!value) return null;
+  const [hour, minute] = value.split(":").map(Number);
+  return hour * 60 + minute;
+}
+
 const stopSchema = z.looseObject({
   index: z.string(),
   stop_name_en: z.string().regex(/\S/, "Enter a stop name"),
@@ -30,14 +39,34 @@ const fareSchema = z
 
 const scheduleSchema = z
   .looseObject({
-    first_departure: z.string().nullable().optional(),
-    last_departure: z.string().nullable().optional(),
-    headway_minutes: z.number().nullable().optional(),
-    days: z.array(z.string()).optional(),
-    departures: z.array(z.string()).optional(),
+    first_departure: timeString.nullable().optional(),
+    last_departure: timeString.nullable().optional(),
+    headway_minutes: z.number().int().min(1).max(720).nullable().optional(),
+    days: z.array(serviceDay).min(1).max(7).optional(),
+    departures: z.array(timeString).min(1).max(500).optional(),
     notes: z.string().optional(),
     source: z.string().optional(),
     updated_at: z.string().optional(),
+  })
+  .superRefine((schedule, ctx) => {
+    const first = minutes(schedule.first_departure);
+    const last = minutes(schedule.last_departure);
+    if (first !== null && last !== null && first > last) {
+      ctx.addIssue({ code: "custom", path: ["last_departure"], message: "Last departure must be after first departure" });
+    }
+    if ((schedule.first_departure || schedule.last_departure || schedule.headway_minutes) &&
+        !(first !== null && last !== null && schedule.headway_minutes != null)) {
+      ctx.addIssue({ code: "custom", message: "Headway schedules require first departure, last departure and headway" });
+    }
+    if (schedule.departures) {
+      const sorted = schedule.departures.map((value) => minutes(value)!).sort((a, b) => a - b);
+      if (new Set(sorted).size !== sorted.length) {
+        ctx.addIssue({ code: "custom", path: ["departures"], message: "Departure times must be unique" });
+      }
+    }
+    if (!schedule.departures?.length && !schedule.headway_minutes) {
+      ctx.addIssue({ code: "custom", message: "Schedule needs departures or a valid headway" });
+    }
   })
   .optional();
 

@@ -32,10 +32,11 @@ export function FavoritesPage() {
                 <RouteRow route={route} />
                 <button
                   type="button"
+                  aria-label={t("remove_favorite_route", { line: route.bus_line })}
                   className="absolute right-2 top-3 rounded-full bg-white/90 px-2 py-1 text-xs font-bold text-ink-soft"
                   onClick={() => toggleRoute(route)}
                 >
-                  ★
+                  <span aria-hidden>★</span>
                 </button>
               </div>
             ))}
@@ -75,10 +76,11 @@ export function FavoritesPage() {
                 </Link>
                 <button
                   type="button"
+                  aria-label={t("remove_favorite_stop", { name: stop.name_en })}
                   className="rounded-full bg-white px-2 py-1 text-xs font-bold text-ink-soft"
                   onClick={() => toggleStop(stop)}
                 >
-                  ★
+                  <span aria-hidden>★</span>
                 </button>
               </div>
             ))}

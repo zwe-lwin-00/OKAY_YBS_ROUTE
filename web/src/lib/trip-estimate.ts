@@ -111,6 +111,7 @@ export function estimatePlan(plan: TripPlan, now = new Date()): {
   walk_minutes: number;
   wait_minutes: number;
   timing_source: "static_estimate" | "schedule";
+  depart_at?: Date;
 } {
   let rideMinutes = 0;
   let walkMinutes = 0;
@@ -141,6 +142,7 @@ export function estimatePlan(plan: TripPlan, now = new Date()): {
   let cursor = now;
   let waitMinutes = 0;
   let scheduledRides = 0;
+  let departAt: Date | undefined;
   for (const leg of plan.legs) {
     if (leg.type === "walk") {
       cursor = new Date(cursor.getTime() + walkMinutesForLeg(leg) * 60_000);
@@ -148,6 +150,7 @@ export function estimatePlan(plan: TripPlan, now = new Date()): {
     }
     const departure = nextScheduledDeparture(leg.schedule, cursor);
     if (departure) {
+      departAt ??= departure.departAt;
       waitMinutes += departure.waitMinutes;
       scheduledRides++;
       cursor = departure.departAt;
@@ -160,6 +163,7 @@ export function estimatePlan(plan: TripPlan, now = new Date()): {
     walk_minutes: walkMinutes,
     wait_minutes: waitMinutes,
     timing_source: scheduledRides ? "schedule" : "static_estimate",
+    depart_at: departAt,
     estimated_minutes: rideMinutes + walkMinutes + waitMinutes +
       (plan.transfers - Math.max(0, scheduledRides - 1)) * TRANSFER_PENALTY_MINUTES,
   };

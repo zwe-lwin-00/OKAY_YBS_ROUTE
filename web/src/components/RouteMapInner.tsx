@@ -1,21 +1,21 @@
 "use client";
 
-import { MapContainer, Marker, Polyline, Popup, TileLayer } from "react-leaflet";
+import { MapContainer, Marker, Polyline, TileLayer } from "react-leaflet";
 import L from "leaflet";
 import type { Stop } from "@/lib/types";
 
 const stopIcon = L.divIcon({
   className: "",
-  html: `<span style="display:block;width:12px;height:12px;border-radius:999px;background:#0b6b52;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.25)"></span>`,
-  iconSize: [12, 12],
-  iconAnchor: [6, 6],
+  html: '<span class="route-map-dot"></span>',
+  iconSize: [28, 28],
+  iconAnchor: [14, 14],
 });
 
 const endIcon = L.divIcon({
   className: "",
-  html: `<span style="display:block;width:16px;height:16px;border-radius:999px;background:#f0a202;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.3)"></span>`,
-  iconSize: [16, 16],
-  iconAnchor: [8, 8],
+  html: '<span class="route-map-end"></span>',
+  iconSize: [28, 28],
+  iconAnchor: [14, 14],
 });
 
 export function RouteMapInner({ stops }: { stops: Stop[] }) {
@@ -44,15 +44,11 @@ export function RouteMapInner({ stops }: { stops: Stop[] }) {
             key={`${stop.index}-${stop.latitude}-${stop.longitude}`}
             position={[stop.latitude, stop.longitude]}
             icon={isEnd ? endIcon : stopIcon}
-          >
-            <Popup>
-              <strong>
-                #{stop.index} {stop.stop_name_en}
-              </strong>
-              <br />
-              <span className="mm">{stop.stop_name_mm}</span>
-            </Popup>
-          </Marker>
+            title={`#${stop.index} ${stop.stop_name_en}`}
+            alt={`${isEnd ? "End stop" : "Bus stop"} ${stop.index}: ${stop.stop_name_en}`}
+            interactive={false}
+            keyboard={false}
+          />
         );
       })}
     </MapContainer>

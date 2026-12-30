@@ -49,6 +49,25 @@ export function AdminReports({ token }: { token: string }) {
     } finally {
       setBusy(false);
     }
+
+  }
+
+  async function archive() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/admin/reports", {
+        method: "DELETE", headers: { "x-admin-token": token },
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      setReports((items) => items.filter((item) => item.status === "open" || item.status === "reviewed"));
+      window.alert(t("admin_archive_done", { n: body.archived }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("report_failed"));
+    } finally {
+      setBusy(false);
+    }
   }
 
   function exportReports() {
@@ -80,6 +99,10 @@ export function AdminReports({ token }: { token: string }) {
           </select>
           <button className={field} disabled={busy} onClick={() => void load()}>{t("admin_reload")}</button>
           <button className={field} disabled={!reports.length} onClick={exportReports}>{t("admin_export")}</button>
+          <button className={field} disabled={busy || !reports.some((item) =>
+            item.status === "resolved" || item.status === "dismissed")} onClick={() => void archive()}>
+            {t("admin_archive_reports")}
+          </button>
         </div>
         {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <div className="max-h-[28rem] space-y-2 overflow-auto">

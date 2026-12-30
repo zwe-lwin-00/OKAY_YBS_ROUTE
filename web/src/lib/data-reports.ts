@@ -32,6 +32,19 @@ export const reportStatusSchema = z.object({ status: z.enum(REPORT_STATUSES) });
 export type DataReportInput = z.infer<typeof reportInputSchema>;
 
 const writes = new Set<string>();
+const MAX_ACTIVE_REPORTS = 5000;
+
+export class ReportCapacityError extends Error {
+  readonly code = "REPORT_CAPACITY_REACHED";
+  constructor() {
+    super(`Report store reached ${MAX_ACTIVE_REPORTS} records`);
+    this.name = "ReportCapacityError";
+  }
+}
+
+export function __testReportCapacity(count: number) {
+  if (count >= MAX_ACTIVE_REPORTS) throw new ReportCapacityError();
+}
 
 function reportsPath() {
   return process.env.YBS_REPORTS_FILE
@@ -92,8 +105,9 @@ export async function createReport(input: DataReportInput) {
       status: "open",
       source_url: input.source_url ? new URL(input.source_url, "http://local").pathname : undefined,
     };
+    if (reports.length >= MAX_ACTIVE_REPORTS) throw new ReportCapacityError();
     reports.push(report);
-    await writeReports(reports.slice(-5000));
+    await writeReports(reports);
     return report;
   });
 }
@@ -110,5 +124,20 @@ export function updateReportStatus(id: string, status: DataReport["status"]) {
     report.status = status;
     await writeReports(reports);
     return report;
+  });
+}
+
+export function archiveReports() {
+  return locked(async () => {
+    const reports = await readReports();
+    const current = reports.filter((report) => report.status === "open" || report.status === "reviewed");
+    const archived = reports.filter((report) => report.status === "resolved" || report.status === "dismissed");
+    if (!archived.length) return { archived: 0, archive_file: null };
+    const directory = path.dirname(reportsPath());
+    const archiveFile = path.join(directory, `reports-archive-${Date.now()}.json`);
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(archiveFile, `${JSON.stringify(archived, null, 2)}\n`, { flag: "wx" });
+    await writeReports(current);
+    return { archived: archived.length, archive_file: path.basename(archiveFile) };
   });
 }

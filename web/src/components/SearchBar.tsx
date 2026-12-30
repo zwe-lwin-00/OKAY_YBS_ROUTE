@@ -97,17 +97,17 @@ export function SearchBar({
         </button>
       </div>
       {recent.length > 0 && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-white" aria-label={t("recent_searches")}>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-ink-soft" aria-label={t("recent_searches")}>
           {recent.map((item) => (
-            <button key={item} type="button" className="max-w-40 truncate rounded-full border border-white/40 px-3 py-2 hover:bg-white/15"
+            <button key={item} type="button" className="max-w-40 truncate rounded-full border border-line bg-bg-elevated px-3 py-2 text-ink hover:bg-brand-soft hover:text-brand"
               onClick={() => search(item)}>
               {item}
             </button>
           ))}
-          <button type="button" className="p-2 underline" onClick={() => save("")}>{t("clear")}</button>
+          <button type="button" className="min-h-10 p-2 font-semibold text-brand underline" onClick={() => save("")}>{t("clear")}</button>
         </div>
       )}
-      {failed && <p className="text-white" role="alert">{t("storage_error")}</p>}
+      {failed && <p className="mt-2 text-sm text-red-700" role="alert">{t("storage_error")}</p>}
     </form>
   );
 }

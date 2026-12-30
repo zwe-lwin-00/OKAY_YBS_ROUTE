@@ -6,6 +6,7 @@ import { collectTripPath } from "@/lib/trip-estimate";
 import { useLocale } from "@/lib/i18n";
 import { mapStops } from "@/lib/transit-engine";
 import { useOfflineIndex } from "./OfflineContext";
+import { requestLocation } from "@/lib/geo";
 
 type TripMapProps = {
   plan?: TripPlan;
@@ -34,6 +35,7 @@ export function TripMap({ plan, className = "", showLocation = false, from, to, 
   > | null>(null);
   const [currentLocation, setCurrentLocation] = useState<[number, number]>();
   const [locationReady, setLocationReady] = useState(false);
+  const [tracking, setTracking] = useState(false);
   const [allStops, setAllStops] = useState<MapStop[]>([]);
 
   const geometry = useMemo(() => collectTripPath(plan?.legs ?? []), [plan]);
@@ -55,7 +57,7 @@ export function TripMap({ plan, className = "", showLocation = false, from, to, 
   const availableStops = offline ? mapStops(offline) : allStops;
 
   useEffect(() => {
-    if (!showLocation || !navigator.geolocation) return;
+    if (!tracking || !showLocation || !navigator.geolocation) return;
     const watch = navigator.geolocation.watchPosition(
       ({ coords }) => {
         setCurrentLocation([coords.latitude, coords.longitude]);
@@ -68,7 +70,18 @@ export function TripMap({ plan, className = "", showLocation = false, from, to, 
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 15000 },
     );
     return () => navigator.geolocation.clearWatch(watch);
-  }, [showLocation]);
+  }, [showLocation, tracking]);
+
+  function locateOnce() {
+    if (!navigator.geolocation) return;
+    const controller = new AbortController();
+    requestLocation(({ coords }) => {
+      setCurrentLocation([coords.latitude, coords.longitude]);
+      setLocationReady(true);
+    }, () => {
+      setLocationReady(false);
+    }, controller.signal);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -102,6 +115,13 @@ export function TripMap({ plan, className = "", showLocation = false, from, to, 
 
   return (
     <div className={`overflow-hidden rounded-2xl border border-line ${className}`}>
+      {showLocation && <div className="map-location-actions">
+        <button type="button" className="btn-secondary" onClick={locateOnce}>{t("gps_refresh")}</button>
+        <button type="button" className="btn-secondary" aria-pressed={tracking}
+          onClick={() => setTracking(!tracking)}>
+          {t(tracking ? "map_location_stop" : "map_location_track")}
+        </button>
+      </div>}
       <MapView {...geometry} currentLocation={currentLocation} allStops={availableStops}
         from={from} to={to} onSelectStop={onSelectStop}
         initialShowAllStops={initialShowAllStops} initialSelectionRole={initialSelectionRole} />

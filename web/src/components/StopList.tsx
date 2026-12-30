@@ -23,7 +23,7 @@ export function StopList({ stops }: { stops: Stop[] }) {
           className="min-h-11 w-full bg-transparent px-2 text-sm outline-none placeholder:text-ink-soft/70"
         />
       </div>
-      <p className="mb-2 text-xs text-ink-soft">
+      <p className="mb-2 text-xs text-ink-soft" role="status" aria-live="polite">
         {filtered.length} / {t("stop_total", { n: stops.length })}
       </p>
       <ol className="divide-y divide-line">
@@ -38,7 +38,7 @@ export function StopList({ stops }: { stops: Stop[] }) {
                 <p className="font-semibold text-ink">{stop.stop_name_en}</p>
                 <p className="mm text-sm text-ink-soft">{stop.stop_name_mm}</p>
                 {stop.road ? (
-                  <p className="mt-1 text-xs text-ink-soft/80">{stop.road}</p>
+                  <p className="mt-1 text-xs text-ink-soft">{stop.road}</p>
                 ) : null}
               </div>
             </Link>
