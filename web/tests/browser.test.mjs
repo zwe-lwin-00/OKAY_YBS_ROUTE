@@ -125,6 +125,27 @@ test("public pages and APIs ship consistent browser security headers", async () 
   }
 });
 
+test("home trip planner can choose From and To on the map", async (t) => {
+  const page = await open(t);
+  await page.goto("/");
+
+  const originTrigger = button(page, "Pick origin on map");
+  await originTrigger.click();
+  await page.getByText("Choose an origin stop on the map", { exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "Find a stop on the map" }).fill("Kyi Su");
+  await page.locator(".map-stop-results button").filter({ hasText: "Kyi Su" }).first().click();
+  assert.equal(await page.getByLabel("From", { exact: true }).inputValue(), "Kyi Su");
+  assert.equal(await originTrigger.evaluate((element) => document.activeElement === element), true);
+
+  const destinationTrigger = button(page, "Pick destination on map");
+  await destinationTrigger.click();
+  await page.getByText("Choose a destination stop on the map", { exact: true }).waitFor();
+  await page.getByRole("searchbox", { name: "Find a stop on the map" }).fill("Warso");
+  await page.locator(".map-stop-results button").filter({ hasText: "Warso" }).first().click();
+  assert.equal(await page.getByLabel("To", { exact: true }).inputValue(), "Warso");
+  assert.equal(await destinationTrigger.evaluate((element) => document.activeElement === element), true);
+});
+
 test("primary pages pass WCAG 2.2 AA automated accessibility checks", async (t) => {
   const page = await open(t);
   for (const path of ["/", "/plan?from=p_lr4rhu&to=p_qy94ij&xfer=0", "/routes", "/stops?id=p_lr4rhu"]) {

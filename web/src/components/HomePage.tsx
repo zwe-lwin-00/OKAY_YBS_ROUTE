@@ -3,12 +3,13 @@
 import Link from "next/link";
 import type { RouteSummary, StopPlace } from "@/lib/types";
 import { useLocale } from "@/lib/i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { NavIcon } from "./AppShell";
 import { StopPicker } from "./StopPicker";
 import { useDeviceValue } from "@/lib/use-device-value";
 import { RouteRow } from "./RouteRow";
 import { SearchBar } from "./SearchBar";
+import { TripMap } from "./TripMap";
 
 function Shortcut({ kind }: { kind: "home_stop" | "work_stop" }) {
   const { t, locale } = useLocale();
@@ -60,11 +61,20 @@ export function HomePage({
   const { t } = useLocale();
   const [from, setFrom] = useState<StopPlace | null>(null);
   const [to, setTo] = useState<StopPlace | null>(null);
+  const [mapPicker, setMapPicker] = useState<"from" | "to" | null>(null);
+  const fromMapTrigger = useRef<HTMLButtonElement>(null);
+  const toMapTrigger = useRef<HTMLButtonElement>(null);
   const params = new URLSearchParams();
   if (from) params.set("from", from.short_id ?? from.id);
   if (to) params.set("to", to.short_id ?? to.id);
   const gpsParams = new URLSearchParams({ gps: "1" });
   if (to) gpsParams.set("to", to.short_id ?? to.id);
+
+  function closeMapPicker() {
+    const role = mapPicker;
+    setMapPicker(null);
+    requestAnimationFrame(() => (role === "from" ? fromMapTrigger : toMapTrigger).current?.focus());
+  }
 
   return (
     <div>
@@ -102,13 +112,63 @@ export function HomePage({
 
       <section className="surface relative z-10 mx-2 -mt-3 p-4 sm:mx-5 sm:p-5" aria-label={t("trip_planner")}>
         <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-          <StopPicker label={t("origin")} placeholder={t("search_stops_ph")} value={from} onChange={setFrom} />
+          <div>
+            <StopPicker label={t("origin")} placeholder={t("search_stops_ph")} value={from} onChange={setFrom} />
+            <button
+              ref={fromMapTrigger}
+              type="button"
+              className="mt-2 min-h-10 text-sm font-bold text-brand"
+              aria-expanded={mapPicker === "from"}
+              onClick={() => setMapPicker("from")}
+            >
+              {t("pick_from_map")}
+            </button>
+          </div>
           <button type="button" aria-label={t("swap")} onClick={() => { setFrom(to); setTo(from); }}
             className="min-h-11 rounded-xl border border-line px-4 font-bold text-brand">
             ↕ <span className="sm:sr-only">{t("swap")}</span>
           </button>
-          <StopPicker label={t("destination")} placeholder={t("destination_stop")} value={to} onChange={setTo} />
+          <div>
+            <StopPicker label={t("destination")} placeholder={t("destination_stop")} value={to} onChange={setTo} />
+            <button
+              ref={toMapTrigger}
+              type="button"
+              className="mt-2 min-h-10 text-sm font-bold text-brand"
+              aria-expanded={mapPicker === "to"}
+              onClick={() => setMapPicker("to")}
+            >
+              {t("pick_to_map")}
+            </button>
+          </div>
         </div>
+        {mapPicker && (
+          <div
+            className="mt-3 rounded-2xl border border-line p-2"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                closeMapPicker();
+              }
+            }}
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <strong className="text-sm">{t(mapPicker === "from" ? "map_pick_from" : "map_pick_to")}</strong>
+              <button type="button" className="btn-secondary" onClick={closeMapPicker}>{t("close")}</button>
+            </div>
+            <TripMap
+              className="h-96 w-full"
+              initialShowAllStops
+              initialSelectionRole={mapPicker}
+              from={from}
+              to={to}
+              onSelectStop={(stop, role) => {
+                if (role === "from") setFrom(stop);
+                else setTo(stop);
+                requestAnimationFrame(closeMapPicker);
+              }}
+            />
+          </div>
+        )}
         <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
           {from && to && from.id !== to.id ? (
             <Link href={`/plan?${params.toString()}`} className="btn-primary flex min-h-12 flex-1 items-center justify-center px-5 text-center">
